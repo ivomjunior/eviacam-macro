@@ -2,10 +2,10 @@
 
 Fork do [Enable Viacam (eViacam)](http://viacam.org) focado em **produtividade e acessibilidade prática no Windows**, com barra de cliques compacta na lateral esquerda, **rolagem do scroll**, **clique e segurar com o botão direito**, **macros de teclado nativas** (substituindo o AutoHotkey) e **configurações de câmera habilitadas no Windows**.
 
-[![Build eViacam](https://github.com/ivomjunior/eviacam-fork/actions/workflows/build.yml/badge.svg)](https://github.com/ivomjunior/eviacam-fork/actions/workflows/build.yml)
-[![Última Release](https://img.shields.io/github/v/release/ivomjunior/eviacam-fork?label=Download%20Windows%20x64)](https://github.com/ivomjunior/eviacam-fork/releases/latest)
+[![Build eViacam](https://github.com/ivomjunior/eviacam-macro/actions/workflows/build.yml/badge.svg)](https://github.com/ivomjunior/eviacam-macro/actions/workflows/build.yml)
+[![Última Release](https://img.shields.io/github/v/release/ivomjunior/eviacam-macro?label=Download%20Windows%20x64)](https://github.com/ivomjunior/eviacam-macro/releases/latest)
 
-> **Download rápido:** acesse a página de [**Releases**](https://github.com/ivomjunior/eviacam-fork/releases/latest) para baixar tanto o **Instalador (`.exe`)** quanto a **Versão Portátil (`.zip`)** para Windows 64-bit.
+> **Download rápido:** acesse a página de [**Releases**](https://github.com/ivomjunior/eviacam-macro/releases/latest) para baixar tanto o **Instalador (`.exe`)** quanto a **Versão Portátil (`.zip`)** para Windows 64-bit.
 
 <p align="center">
   <img src="doc/images/click-bar-overview.svg" alt="Visão geral da Barra de Cliques lateral compacta e extensão de macros" width="680"/>
@@ -17,7 +17,7 @@ Fork do [Enable Viacam (eViacam)](http://viacam.org) focado em **produtividade e
 
 ### Windows (64-bit) — Opção 1: Instalador `.exe` (Recomendado)
 
-1. Baixe **`eviacam-2.1.4-macro-setup-x64.exe`** na página de [Releases](https://github.com/ivomjunior/eviacam-fork/releases/latest).
+1. Baixe **`eviacam-2.1.4-macro-setup-x64.exe`** na página de [Releases](https://github.com/ivomjunior/eviacam-macro/releases/latest).
 2. Execute o instalador (disponível em **Português (Brasil)** e **Inglês**).
 3. Escolha se deseja criar atalho na Área de Trabalho e/ou **Iniciar Enable Viacam com o Windows**.
 4. Ao concluir, o programa já pode ser aberto pelo Menu Iniciar.
@@ -26,7 +26,7 @@ Fork do [Enable Viacam (eViacam)](http://viacam.org) focado em **produtividade e
 
 ### Windows (64-bit) — Opção 2: Versão Portátil `.zip`
 
-1. Baixe **`eviacam-2.1.4-macro-portable-x64.zip`** na página de [Releases](https://github.com/ivomjunior/eviacam-fork/releases/latest).
+1. Baixe **`eviacam-2.1.4-macro-portable-x64.zip`** na página de [Releases](https://github.com/ivomjunior/eviacam-macro/releases/latest).
 2. Extraia a pasta em qualquer local (ex.: `C:\eViacam\`).
 3. Abra **`eviacam.exe`**.
 
@@ -184,8 +184,8 @@ Cada modificação abaixo foi criada para resolver uma necessidade real de uso d
 
 | Referência | Descrição |
 |---|---|
-| `main` | Versão atual completa (barra lateral, DPI, scroll, arrastar direito, macros nativas, câmera DirectShow). |
-| `macro` | Branch de desenvolvimento das macros e melhorias atuais (sincronizada com `main`). |
+| `master` | Branch padrão deste fork oficial de `cmauri/eviacam`, com todas as melhorias (barra lateral, DPI, scroll, arrastar direito, macros nativas, câmera DirectShow). |
+| `macro` | Branch de desenvolvimento das macros e melhorias atuais (sincronizada com `master`). |
 | Tag `v2.1.4-custom-v1` | Ponto de restauração congelado com apenas a barra lateral esquerda compacta, DPI corrigido e ancoragem no topo. |
 | Tag `v2.1.4-macro` | Release completa com instalador `.exe` e pacote portátil `.zip` para Windows x64. |
 

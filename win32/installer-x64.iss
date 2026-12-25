@@ -5,7 +5,7 @@
 #define APPNAME_SHORT   "eViacam"
 #define VERSION         "2.1.4-macro"
 #define PUBLISHER       "ivomjunior (baseado em Enable Viacam por Cesar Mauri Loba)"
-#define REPO_URL        "https://github.com/ivomjunior/eviacam-fork"
+#define REPO_URL        "https://github.com/ivomjunior/eviacam-macro"
 
 [Setup]
 AppId={{BF2FC5F6-EC88-4CA5-BD83-DC6613FD077D}
