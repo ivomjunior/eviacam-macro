@@ -55,6 +55,7 @@ class wxSpinCtrl;
 class wxFlexGridSizer;
 ////@end forward declarations
 class wxPanel;
+class wxScrolledWindow;
 
 /*!
  * Control identifiers
@@ -94,6 +95,11 @@ class wxPanel;
 #define ID_STATIC_BEHAVIOUR 10082
 #define ID_CHOICE_BEHAVIOUR 10006
 #define ID_CHOICE5 10068
+#define ID_STATIC_SCROLL_AMOUNT 10132
+#define ID_SPINCTRL_SCROLL_AMOUNT 10133
+#define ID_PANEL_MACROS 10134
+#define ID_SCROLLED_MACROS 10135
+#define ID_BUTTON_ADD_MACRO 10136
 #define ID_CHECKBOX_AUTOHIDE 10113
 #define ID_STATICBOX_GESTURE_CLICK 10008
 #define ID_CHECKBOX 10034
@@ -235,6 +241,9 @@ private:
     /// wxEVT_COMMAND_CHOICE_SELECTED event handler for ID_CHOICE5
     void OnChoiceClickWindowModeSelected( wxCommandEvent& event );
 
+    /// wxEVT_COMMAND_SPINCTRL_UPDATED event handler for ID_SPINCTRL_SCROLL_AMOUNT
+    void OnSpinctrlScrollAmountUpdated( wxSpinEvent& event );
+
 #if defined(__WXGTK__)
     /// wxEVT_COMMAND_CHECKBOX_CLICKED event handler for ID_CHECKBOX_AUTOHIDE
     void OnCheckboxAutohideClick( wxCommandEvent& event );
@@ -338,6 +347,16 @@ private:
 	void OnHotkeyCheckboxClick( wxCommandEvent& event );
 	void OnHotkeyButtonClick( wxCommandEvent& event );
 
+	void OnAddMacroClick( wxCommandEvent& event );
+	void OnMacroKeyCountSelected( wxCommandEvent& event );
+	void OnMacroKeyChoiceSelected( wxCommandEvent& event );
+	void OnMacroCaptureClick( wxCommandEvent& event );
+	void OnMacroModeChoiceSelected( wxCommandEvent& event );
+	void OnMacroIntervalUpdated( wxSpinEvent& event );
+	void OnMacroRepeatCountUpdated( wxSpinEvent& event );
+	void OnMacroAltTabClick( wxCommandEvent& event );
+	void OnMacroRemoveClick( wxCommandEvent& event );
+
 ////@begin WConfiguration member function declarations
 
     /// Retrieves bitmap resources
@@ -348,6 +367,7 @@ private:
 ////@end WConfiguration member function declarations
 
 	void CreateHotkey (const eviacam::HotKey& kc, wxWindow* parent, wxSizer* sizer);
+	void RebuildMacrosUI ();
 
     /// Should we show tooltips?
     static bool ShowToolTips();
@@ -395,6 +415,8 @@ private:
     wxChoice* m_choClickWindowBehaviour;
     wxStaticText* m_stDocking;
     wxChoice* m_choDockingMode;
+    wxStaticText* m_stScrollAmount;
+    wxSpinCtrl* m_spinScrollAmount;
 #if defined(__WXGTK__)
     wxCheckBox* m_chkAutohide;
 #endif
@@ -430,6 +452,10 @@ private:
 #endif
     wxStaticBox* m_panelKeys;
     wxFlexGridSizer* m_hotkeysSizer;
+    wxPanel* m_panelMacros;
+    wxScrolledWindow* m_macrosScroll;
+    wxBoxSizer* m_macrosSizer;
+    wxButton* m_btnAddMacro;
 #if defined(__WXGTK__)
     wxCheckBox* m_chkStartup;
 #endif

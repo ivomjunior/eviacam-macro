@@ -1203,3 +1203,125 @@ msgstr "#Arrastar#"
 #: ../src/resources/clickWindowTextVertical.xrc:62
 msgid "#Double Click#"
 msgstr "#Duplo-clique#"
+
+#: ../src/resources/clickWindowBitmap.xrc:67
+#: ../src/resources/clickWindowBitmapVertical.xrc:67
+msgid "Right Drag"
+msgstr "Arrastar (direito)"
+
+#: ../src/resources/clickWindowText.xrc:58
+#: ../src/resources/clickWindowTextVertical.xrc:58
+msgid "#Right Drag#"
+msgstr "#Arrastar (dir.)#"
+
+#: ../src/resources/clickWindowBitmap.xrc:87
+#: ../src/resources/clickWindowBitmapVertical.xrc:87
+msgid "Scroll Up"
+msgstr "Rolar para cima"
+
+#: ../src/resources/clickWindowBitmap.xrc:97
+#: ../src/resources/clickWindowBitmapVertical.xrc:97
+msgid "Scroll Down"
+msgstr "Rolar para baixo"
+
+#: ../src/resources/clickWindowText.xrc:74
+#: ../src/resources/clickWindowTextVertical.xrc:74
+msgid "#Scroll Up#"
+msgstr "#Rolar cima#"
+
+#: ../src/resources/clickWindowText.xrc:82
+#: ../src/resources/clickWindowTextVertical.xrc:82
+msgid "#Scroll Down#"
+msgstr "#Rolar baixo#"
+
+#: ../src/wconfiguration.cpp:575
+msgid "Scroll amount:"
+msgstr "Quantidade de rolagem:"
+
+#: ../src/wconfiguration.cpp:579
+msgid ""
+"Number of scroll steps per click\n"
+"when using Scroll Up / Scroll Down."
+msgstr ""
+"Número de passos de rolagem por clique\n"
+"ao usar Rolar para cima / Rolar para baixo."
+
+#: ../src/wconfiguration.cpp:695
+msgid "Macros"
+msgstr "Macros"
+
+#: ../src/wconfiguration.cpp:680
+msgid "Keyboard macros"
+msgstr "Macros de teclado"
+
+#: ../src/wconfiguration.cpp:690
+msgid "Add macro"
+msgstr "Adicionar macro"
+
+#: ../src/wconfiguration.cpp:2080
+msgid "Key"
+msgstr "Tecla"
+
+#: ../src/wconfiguration.cpp:2082
+msgid "Function"
+msgstr "Função"
+
+#: ../src/wconfiguration.cpp:2083
+msgid "Interval (ms)"
+msgstr "Intervalo (ms)"
+
+#: ../src/wconfiguration.cpp:2112
+msgid "Press a key to capture"
+msgstr "Pressione uma tecla para capturar"
+
+#: ../src/wconfiguration.cpp:2117
+msgid "Press and release"
+msgstr "Apertar e soltar"
+
+#: ../src/wconfiguration.cpp:2118
+msgid "Hold (ON/OFF)"
+msgstr "Segurar (ON/OFF)"
+
+#: ../src/wconfiguration.cpp:2119
+msgid "Repeat (ON/OFF)"
+msgstr "Repetir (ON/OFF)"
+
+#: ../src/wconfiguration.cpp:2135
+msgid "Remove"
+msgstr "Remover"
+
+#: ../src/clickwindowbitmap.cpp:136
+msgid "Expand macros"
+msgstr "Expandir macros"
+
+#: ../src/clickwindowbitmap.cpp:270
+msgid "Collapse macros"
+msgstr "Recolher macros"
+
+#: ../src/wconfiguration.cpp:2151
+msgid "1 key"
+msgstr "1 tecla"
+
+#: ../src/wconfiguration.cpp:2152
+msgid "2 keys"
+msgstr "2 teclas"
+
+#: ../src/wconfiguration.cpp:2153
+msgid "3 keys"
+msgstr "3 teclas"
+
+#: ../src/wconfiguration.cpp:2192
+msgid "Function:"
+msgstr "Função:"
+
+#: ../src/wconfiguration.cpp:2198
+msgid "Repeat N times"
+msgstr "Repetir N vezes"
+
+#: ../src/wconfiguration.cpp:2204
+msgid "Times:"
+msgstr "Vezes:"
+
+#: ../src/wconfiguration.cpp:2216
+msgid "Interval (ms):"
+msgstr "Intervalo (ms):"

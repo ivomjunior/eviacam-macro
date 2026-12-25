@@ -66,11 +66,41 @@
             <object class="sizeritem">
                 <flag>wxALIGN_CENTER_HORIZONTAL|wxALL</flag>
                 <border>1</border>
+                <object class="wxBitmapButton" name="ID_BITMAPBUTTON_DRAG_RIGHT">
+                    <tooltip>Right Drag</tooltip>
+                    <style>wxNO_BORDER</style>
+                    <bitmap>buttonDragRight.xpm</bitmap>
+                    <disabled>buttonDragRightDisabled.xpm</disabled>
+                </object>
+            </object>
+            <object class="sizeritem">
+                <flag>wxALIGN_CENTER_HORIZONTAL|wxALL</flag>
+                <border>1</border>
                 <object class="wxBitmapButton" name="ID_BITMAPBUTTON_DBLCLICK">
                     <tooltip>Double Click</tooltip>
                     <style>wxNO_BORDER</style>
                     <bitmap>buttonDblLeft.xpm</bitmap>
                     <disabled>buttonDblLeftDisabled.xpm</disabled>
+                </object>
+            </object>
+            <object class="sizeritem">
+                <flag>wxALIGN_CENTER_HORIZONTAL|wxALL</flag>
+                <border>1</border>
+                <object class="wxBitmapButton" name="ID_BITMAPBUTTON_SCROLL_UP">
+                    <tooltip>Scroll Up</tooltip>
+                    <style>wxNO_BORDER</style>
+                    <bitmap>buttonScrollUp.xpm</bitmap>
+                    <disabled>buttonScrollUpDisabled.xpm</disabled>
+                </object>
+            </object>
+            <object class="sizeritem">
+                <flag>wxALIGN_CENTER_HORIZONTAL|wxALL</flag>
+                <border>1</border>
+                <object class="wxBitmapButton" name="ID_BITMAPBUTTON_SCROLL_DOWN">
+                    <tooltip>Scroll Down</tooltip>
+                    <style>wxNO_BORDER</style>
+                    <bitmap>buttonScrollDown.xpm</bitmap>
+                    <disabled>buttonScrollDownDisabled.xpm</disabled>
                 </object>
             </object>
             <object class="spacer">

@@ -93,6 +93,26 @@ void CClickWindow::ConnectButtonEvents(wxControl* c) {
 	c->Connect(id, wxEVT_SET_FOCUS, wxFocusEventHandler(CClickWindow::OnEventSkipperFocus), NULL, this);
 }
 
+void CClickWindow::ConnectToggleMacrosEvents(wxControl* c) {
+	int id = c->GetId();
+	c->Connect(id, wxEVT_LEFT_DOWN, wxMouseEventHandler(CClickWindow::OnEventSkipperMouse), NULL, this);
+	c->Connect(id, wxEVT_LEFT_UP, wxMouseEventHandler(CClickWindow::OnToggleMacrosLeftUp), NULL, this);
+	c->Connect(id, wxEVT_RIGHT_DOWN, wxMouseEventHandler(CClickWindow::OnEventSkipperMouse), NULL, this);
+	c->Connect(id, wxEVT_RIGHT_UP, wxMouseEventHandler(CClickWindow::OnToggleMacrosLeftUp), NULL, this);
+	c->Connect(id, wxEVT_LEFT_DCLICK, wxMouseEventHandler(CClickWindow::OnEventSkipperMouse), NULL, this);
+	c->Connect(id, wxEVT_SET_FOCUS, wxFocusEventHandler(CClickWindow::OnEventSkipperFocus), NULL, this);
+}
+
+void CClickWindow::ConnectMacroButtonEvents(wxControl* c) {
+	int id = c->GetId();
+	c->Connect(id, wxEVT_LEFT_DOWN, wxMouseEventHandler(CClickWindow::OnEventSkipperMouse), NULL, this);
+	c->Connect(id, wxEVT_LEFT_UP, wxMouseEventHandler(CClickWindow::OnMacroButtonLeftUp), NULL, this);
+	c->Connect(id, wxEVT_RIGHT_DOWN, wxMouseEventHandler(CClickWindow::OnEventSkipperMouse), NULL, this);
+	c->Connect(id, wxEVT_RIGHT_UP, wxMouseEventHandler(CClickWindow::OnMacroButtonLeftUp), NULL, this);
+	c->Connect(id, wxEVT_LEFT_DCLICK, wxMouseEventHandler(CClickWindow::OnEventSkipperMouse), NULL, this);
+	c->Connect(id, wxEVT_SET_FOCUS, wxFocusEventHandler(CClickWindow::OnEventSkipperFocus), NULL, this);
+}
+
 /*!
  * Control creation for CClickWindow
  */
@@ -103,7 +123,10 @@ void CClickWindow::ConnectEvents() {
 	ConnectButtonEvents(GetMiddleButton());
 	ConnectButtonEvents(GetRightButton());
 	ConnectButtonEvents(GetDragButton());
+	ConnectButtonEvents(GetDragRightButton());
 	ConnectButtonEvents(GetDblClickButton());
+	ConnectButtonEvents(GetScrollUpButton());
+	ConnectButtonEvents(GetScrollDownButton());
 	ConnectButtonEvents(GetShowFrame());
 }
 
@@ -114,7 +137,10 @@ CClickWindowController::EButton CClickWindow::ButtonId2EButton (int id)
     if (id== GetMiddleButton()->GetId()) return CClickWindowController::MIDDLE;
     if (id== GetRightButton()->GetId()) return CClickWindowController::RIGHT;
     if (id== GetDragButton()->GetId()) return CClickWindowController::DRAG;
+    if (id== GetDragRightButton()->GetId()) return CClickWindowController::DRAG_RIGHT;
     if (id== GetDblClickButton()->GetId()) return CClickWindowController::DBLCLICK;
+    if (id== GetScrollUpButton()->GetId()) return CClickWindowController::SCROLL_UP;
+    if (id== GetScrollDownButton()->GetId()) return CClickWindowController::SCROLL_DOWN;
 	
     assert (false);
 	return CClickWindowController::NO_CLICK;	// Avoid compilation warning
@@ -135,6 +161,20 @@ void CClickWindow::OnLeftUp( wxMouseEvent& event )
 	else
 		m_pController->NotifyButtonClick (ButtonId2EButton (event.GetId()));
 	
+	event.Skip(false);
+}
+
+void CClickWindow::OnToggleMacrosLeftUp( wxMouseEvent& event )
+{
+	if (m_pController)
+		m_pController->NotifyToggleMacrosExpanded();
+	event.Skip(false);
+}
+
+void CClickWindow::OnMacroButtonLeftUp( wxMouseEvent& event )
+{
+	if (m_pController && event.GetId() >= ID_MACRO_BTN_BASE)
+		m_pController->NotifyMacroButtonClick(static_cast<size_t>(event.GetId() - ID_MACRO_BTN_BASE));
 	event.Skip(false);
 }
 

@@ -23,6 +23,8 @@ noinst_HEADERS = wgetkey.h \
 	wcameradialog.h \
 	eviacamdefs.h \
 	hotkeymanager.h \
+	macromanager.h \
+	macroicon.h \
 	dwellclick.h \
 	gestureclick.h \
 	pointeraction.h \
@@ -65,6 +67,11 @@ nobase_dist_pkgdata_DATA = \
 	resources/buttonDragSelectedLocked.xpm \
 	resources/buttonDragSelected.xpm \
 	resources/buttonDrag.xpm \
+	resources/buttonDragRightDisabled.xpm \
+	resources/buttonDragRightLocked.xpm \
+	resources/buttonDragRightSelectedLocked.xpm \
+	resources/buttonDragRightSelected.xpm \
+	resources/buttonDragRight.xpm \
 	resources/buttonHideMainWindow.xpm \
 	resources/buttonLeftDisabled.xpm \
 	resources/buttonLeftLocked.xpm \
@@ -83,6 +90,16 @@ nobase_dist_pkgdata_DATA = \
 	resources/buttonRightSelectedLocked.xpm \
 	resources/buttonRightSelected.xpm \
 	resources/buttonRight.xpm \
+	resources/buttonScrollUpDisabled.xpm \
+	resources/buttonScrollUpLocked.xpm \
+	resources/buttonScrollUpSelectedLocked.xpm \
+	resources/buttonScrollUpSelected.xpm \
+	resources/buttonScrollUp.xpm \
+	resources/buttonScrollDownDisabled.xpm \
+	resources/buttonScrollDownLocked.xpm \
+	resources/buttonScrollDownSelectedLocked.xpm \
+	resources/buttonScrollDownSelected.xpm \
+	resources/buttonScrollDown.xpm \
 	resources/buttonShowMainWindow.xpm \
 	resources/usermoveh64.xpm \
 	resources/usermovev64.xpm
@@ -129,6 +146,8 @@ eviacam_SOURCES = wgetkey.cpp \
 	wwizardmanager.cpp \
 	wcameradialog.cpp \
 	hotkeymanager.cpp \
+	macromanager.cpp \
+	macroicon.cpp \
 	dwellclick.cpp \
 	gestureclick.cpp \
 	pointeraction.cpp \

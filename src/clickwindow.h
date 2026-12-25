@@ -27,6 +27,9 @@
 #include "wxappbar.h"
 #include "clickwindowcontroller.h"
 
+#define ID_MACRO_TOGGLE_BTN 15000
+#define ID_MACRO_BTN_BASE 15001
+
 class CClickWindow: public WXAppBar
 {    
     DECLARE_EVENT_TABLE()
@@ -47,6 +50,9 @@ public:
 
 	virtual void UpdateButtons (bool noClickStatus, CClickWindowController::EButton selected, CClickWindowController::EButton locked)= 0;
 
+	virtual void RebuildMacros (const std::vector<MacroEntry>& macros, bool expanded, bool enabled)= 0;
+	virtual void UpdateMacros (const std::vector<MacroEntry>& macros, bool expanded, bool enabled)= 0;
+
 	virtual void OnMainWindowShow ( wxShowEvent& event );
 
 	virtual wxControl* GetNoClickButton()= 0;
@@ -58,8 +64,14 @@ protected:
     virtual wxControl* GetMiddleButton()= 0;
     virtual wxControl* GetRightButton()= 0;
     virtual wxControl* GetDragButton()= 0;
+    virtual wxControl* GetDragRightButton()= 0;
     virtual wxControl* GetDblClickButton()= 0;
+    virtual wxControl* GetScrollUpButton()= 0;
+    virtual wxControl* GetScrollDownButton()= 0;
     virtual wxControl* GetShowFrame()= 0;
+
+	void ConnectToggleMacrosEvents(wxControl* c);
+	void ConnectMacroButtonEvents(wxControl* c);
 	
 private:
 	void ConnectButtonEvents(wxControl* c);
@@ -67,6 +79,10 @@ private:
 	void OnCloseWindow( wxCloseEvent& event );
 
 	void OnLeftUp( wxMouseEvent& event );
+
+	void OnToggleMacrosLeftUp( wxMouseEvent& event );
+
+	void OnMacroButtonLeftUp( wxMouseEvent& event );
 
 	void OnEnterWindow( wxMouseEvent& event );
 

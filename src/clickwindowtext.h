@@ -27,8 +27,10 @@
 #include "wx/xrc/xmlres.h"
 #include "wx/tglbtn.h"
 #include <wx/button.h>
+#include <vector>
 
 class wxToggleButton;
+class wxBoxSizer;
 
 #define CLICK_WINDOW_TEXT wxT("ID_CCLICKWINDOW_TEXT")
 #define CLICK_WINDOW_TEXT_VERTICAL wxT("ID_CLICKWINDOW_TEXT_VERTICAL")
@@ -48,6 +50,9 @@ private:
 
 	virtual void UpdateButtons (bool noClickStatus, CClickWindowController::EButton selected,
 			CClickWindowController::EButton locked);
+
+	virtual void RebuildMacros (const std::vector<MacroEntry>& macros, bool expanded, bool enabled);
+	virtual void UpdateMacros (const std::vector<MacroEntry>& macros, bool expanded, bool enabled);
 protected:
 
 	virtual void OnMainWindowShow ( wxShowEvent& event );
@@ -57,22 +62,30 @@ protected:
     virtual wxControl* GetMiddleButton();
     virtual wxControl* GetRightButton();
     virtual wxControl* GetDragButton();
+    virtual wxControl* GetDragRightButton();
     virtual wxControl* GetDblClickButton();
+    virtual wxControl* GetScrollUpButton();
+    virtual wxControl* GetScrollDownButton();
     virtual wxControl* GetShowFrame();
 
-	void UpdateSelectedButtons ( wxControl* btnSelected, wxControl* btnNoSelected1, 
-								 wxControl* btnNoSelected2, wxControl* btnNoSelected3, wxControl* btnNoSelected4);
+	void UpdateSelectedButtons ( wxControl* btnSelected );
 
-	void UpdateLockedButtons ( wxControl* btnLocked, wxControl* btnNoLocked1, 
-							   wxControl* btnNoLocked2, wxControl* btnNoLocked3, wxControl* btnNoLocked4);
+	void UpdateLockedButtons ( wxControl* btnLocked );
 
     wxToggleButton* m_noClickButton;
     wxToggleButton* m_leftButton;
     wxToggleButton* m_middleButton;
     wxToggleButton* m_rightButton;
     wxToggleButton* m_dragButton;
+    wxToggleButton* m_dragRightButton;
     wxToggleButton* m_dblClickButton;
+    wxToggleButton* m_scrollUpButton;
+    wxToggleButton* m_scrollDownButton;
     wxButton* m_btnShowFrame;
+    wxButton* m_btnToggleMacros;
+    wxBoxSizer* m_macroSizer;
+    std::vector<wxToggleButton*> m_macroButtons;
+    bool m_isVertical;
 };
 
 #endif

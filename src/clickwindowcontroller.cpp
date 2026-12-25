@@ -94,6 +94,8 @@ CClickWindowController::CClickWindowController(CViacamController & pViacamContro
 	m_pViacamController->GetMainWindow()->Connect 
 			(ID_WVIACAM, wxEVT_SHOW, wxShowEventHandler(CClickWindow::OnMainWindowShow), NULL, m_pWindow);
 	
+	m_macroManager.SetStateListener(this);
+
 	Reset();
 
 	InitDefaults();
@@ -106,6 +108,8 @@ CClickWindowController::~CClickWindowController()
 
 void CClickWindowController::Finalize () {
 
+    m_macroManager.SetStateListener(NULL);
+    m_macroManager.ReleaseAll();
     Unbind(ACTION_DONE_EVENT, &CClickWindowController::OnActionDoneEvent, this);
     DeletePendingEvents();
     
@@ -152,7 +156,11 @@ void CClickWindowController::Show(bool show)
 				(CClickWindow::EDocking)m_dockingMode, show);
 	*/
 		m_pWindow->Show(show);	
-		if (show) m_pWindow->UpdateButtons(GetEnabled(),GetCurrentButton(), GetLockedButton());
+		if (show) {
+			m_pWindow->UpdateButtons(GetEnabled(),GetCurrentButton(), GetLockedButton());
+			m_pWindow->UpdateMacros(m_macroManager.GetMacros(), m_macroManager.GetExpanded(), GetEnabled());
+			m_pWindow->RefreshDockedLayout();
+		}
 	}
 }
 
@@ -205,8 +213,18 @@ mousecmd::mousecmd CClickWindowController::GetAction(long x, long y)
 				if (!m_halfDragClick) retval= mousecmd::CMD_LEFT_DOWN;
 				else retval= mousecmd::CMD_LEFT_UP;
 				break;
+			case CClickWindowController::DRAG_RIGHT:
+				if (!m_halfDragClick) retval= mousecmd::CMD_RIGHT_DOWN;
+				else retval= mousecmd::CMD_RIGHT_UP;
+				break;
 			case CClickWindowController::DBLCLICK:
 				retval= mousecmd::CMD_DOUBLE_CLICK;
+				break;
+			case CClickWindowController::SCROLL_UP:
+				retval= mousecmd::CMD_SCROLL_UP;
+				break;
+			case CClickWindowController::SCROLL_DOWN:
+				retval= mousecmd::CMD_SCROLL_DOWN;
 				break;
 			default:
 				assert (false);
@@ -335,7 +353,7 @@ void CClickWindowController::OnActionDoneEvent(const ActionDoneEvent& event) {
 	// mouse event is received otherwise update internal state
 	if (!IsCursorOverWindow(x,y))
 	{
-		if (m_currentButton== CClickWindowController::DRAG)
+		if (m_currentButton== CClickWindowController::DRAG || m_currentButton== CClickWindowController::DRAG_RIGHT)
 		{
 			if (!m_halfDragClick) m_halfDragClick= true;
 			else
@@ -357,16 +375,23 @@ void CClickWindowController::NotifyButtonClick (CClickWindowController::EButton 
 	if (m_enabled)
 	{
 		if (button== CClickWindowController::NO_CLICK)
+		{
 			// Disable click
 			m_enabled= false;
+			m_halfDragClick= false;
+			m_macroManager.ReleaseAll();
+		}
 		else
 		{
+			if (button!= m_currentButton)
+				m_halfDragClick= false;
 			if (m_fastMode || (m_currentButton!= m_lockedButton && button== m_currentButton))				
 				m_lockedButton= button;
 			m_currentButton= button;
 		}
 
 		m_pWindow->UpdateButtons(GetEnabled(),GetCurrentButton(), GetLockedButton());
+		m_pWindow->UpdateMacros(m_macroManager.GetMacros(), m_macroManager.GetExpanded(), GetEnabled());
 	}
 	else
 	{
@@ -376,6 +401,7 @@ void CClickWindowController::NotifyButtonClick (CClickWindowController::EButton 
 			m_enabled= true;
 
 			m_pWindow->UpdateButtons(GetEnabled(),GetCurrentButton(), GetLockedButton());
+			m_pWindow->UpdateMacros(m_macroManager.GetMacros(), m_macroManager.GetExpanded(), GetEnabled());
 		}
 	}
 }
@@ -427,6 +453,50 @@ void CClickWindowController::NotifyShowMainWindowClick ()
 	m_pViacamController->GetMainWindow()->Show (!m_pViacamController->GetMainWindow()->IsShown());
 }
 
+void CClickWindowController::NotifyToggleMacrosExpanded ()
+{
+	m_macroManager.SetExpanded(!m_macroManager.GetExpanded());
+	if (m_pWindow) {
+		m_pWindow->UpdateMacros(m_macroManager.GetMacros(), m_macroManager.GetExpanded(), GetEnabled());
+		m_pWindow->RefreshDockedLayout();
+	}
+}
+
+void CClickWindowController::NotifyMacroButtonClick (size_t index)
+{
+	if (!m_enabled) return;
+	m_macroManager.TriggerMacro(index);
+	if (m_pWindow) {
+		m_pWindow->UpdateMacros(m_macroManager.GetMacros(), m_macroManager.GetExpanded(), GetEnabled());
+	}
+}
+
+void CClickWindowController::OnMacroStateChanged ()
+{
+	if (m_pWindow) {
+		m_pWindow->UpdateMacros(m_macroManager.GetMacros(), m_macroManager.GetExpanded(), GetEnabled());
+	}
+}
+
+void CClickWindowController::RefreshMacros()
+{
+	const std::vector<MacroEntry>& macros = m_macroManager.GetMacros();
+	bool expanded = m_macroManager.GetExpanded();
+	bool enabled = GetEnabled();
+
+	if (m_pWindowText)
+		m_pWindowText->RebuildMacros(macros, expanded, enabled);
+	if (m_pWindowBitmap)
+		m_pWindowBitmap->RebuildMacros(macros, expanded, enabled);
+	if (m_pWindowBitmapVertical)
+		m_pWindowBitmapVertical->RebuildMacros(macros, expanded, enabled);
+	if (m_pWindowTextVertical)
+		m_pWindowTextVertical->RebuildMacros(macros, expanded, enabled);
+
+	if (m_pWindow)
+		m_pWindow->RefreshDockedLayout();
+}
+
 void CClickWindowController::SetWarnBarOverlap (bool value)
 {
 	m_pWindow->SetWarnBarOverlap(value);
@@ -440,6 +510,8 @@ void CClickWindowController::InitDefaults()
 	//SetDockingMode(CClickWindowController::TOP_DOCKING);
 	SetLocation (CClickWindowController::LEFT_DOCKED);
 	SetAutohide(false);
+	m_macroManager.InitDefaults();
+	RefreshMacros();
 	//m_status= CClickWindowController::HIDDEN;
 }
 
@@ -452,6 +524,7 @@ void CClickWindowController::WriteProfileData(wxConfigBase* pConfObj)
 	pConfObj->Write(_T("location"), (long) m_location);
 	pConfObj->Write(_T("autohide"), m_autohide);
 	pConfObj->Write(_T("warnBarOverlap"), m_pWindow->GetWarnBarOverlap());
+	m_macroManager.WriteProfileData(pConfObj);
 	pConfObj->SetPath (_T(".."));
 }
 
@@ -471,6 +544,8 @@ void CClickWindowController::ReadProfileData(wxConfigBase* pConfObj)
 		SetAutohide(m_autohide);
 	pConfObj->Read(_T("warnBarOverlap"), &warnBarOverlap);
 		m_pWindow->SetWarnBarOverlap(warnBarOverlap);
+	m_macroManager.ReadProfileData(pConfObj);
+	RefreshMacros();
 	
 	pConfObj->SetPath (_T(".."));
 }

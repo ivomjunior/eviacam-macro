@@ -25,16 +25,17 @@
 #include <wx/event.h>
 #include "configbase.h"
 #include "mousecommand.h"
+#include "macromanager.h"
 
 class CViacamController;
 class CClickWindow;
 class WXAppBar;
 class ActionDoneEvent;
 
-class CClickWindowController : public wxEvtHandler, public CConfigBase
+class CClickWindowController : public wxEvtHandler, public CConfigBase, public IMacroStateListener
 {
 public:
-	enum EButton { NO_CLICK= 0, LEFT, MIDDLE, RIGHT, DRAG, DBLCLICK };
+	enum EButton { NO_CLICK= 0, LEFT, MIDDLE, RIGHT, DRAG, DRAG_RIGHT, DBLCLICK, SCROLL_UP, SCROLL_DOWN };
 	enum EDesign { NORMAL= 0, THIN };
 	enum ELocation { FLOATING_HORIZONTAL= 0, FLOATING_VERTICAL, TOP_DOCKED, BOTTOM_DOCKED, LEFT_DOCKED, RIGHT_DOCKED };
 
@@ -86,6 +87,14 @@ public:
 	void NotifyButtonEnter (EButton button);
 	// Notifies that show/hide button has been clicked.
 	void NotifyShowMainWindowClick ();
+	// Notifies that expand/collapse macros button has been clicked.
+	void NotifyToggleMacrosExpanded ();
+	// Notifies that a macro button has been clicked.
+	void NotifyMacroButtonClick (size_t index);
+
+	CMacroManager& GetMacroManager() { return m_macroManager; }
+	void RefreshMacros();
+	virtual void OnMacroStateChanged();
 	
 private:
 	bool IsCursorOverNoClickButton(long x, long y);
@@ -110,6 +119,7 @@ private:
 	EDesign m_design;
 	ELocation m_location;
 	bool m_autohide;
+	CMacroManager m_macroManager;
 };
 
 inline const CClickWindowController::EDesign CClickWindowController::GetDesign()

@@ -31,6 +31,8 @@
 #include <wx/textdlg.h>
 #include <wx/filedlg.h>
 #include <wx/panel.h>
+#include <wx/scrolwin.h>
+#include <wx/statline.h>
 
 #include "eviacamapp.h"
 #include "viacamcontroller.h"
@@ -44,6 +46,7 @@
 #include "wgetkey.h"
 #include "dwellclick.h"
 #include "gestureclick.h"
+#include "macromanager.h"
 
 ////@begin XPM images
 #include "resources/eviacam_mini.xpm"
@@ -51,6 +54,8 @@
 #include "resources/eviacam_small.xpm"
 ////@end XPM images
 #define FIRST_CONTROL_ID 12000
+#define FIRST_MACRO_CONTROL_ID 14000
+#define MACRO_CONTROL_STRIDE 12
 
 #include "langnames-utf8.h"
 
@@ -93,6 +98,8 @@ BEGIN_EVENT_TABLE( WConfiguration, wxDialog )
     EVT_CHOICE( ID_CHOICE_DESIGN, WConfiguration::OnChoiceDesignSelected )
     EVT_CHOICE( ID_CHOICE_BEHAVIOUR, WConfiguration::OnChoiceBehaviourSelected )
     EVT_CHOICE( ID_CHOICE5, WConfiguration::OnChoiceClickWindowModeSelected )
+    EVT_SPINCTRL( ID_SPINCTRL_SCROLL_AMOUNT, WConfiguration::OnSpinctrlScrollAmountUpdated )
+    EVT_BUTTON( ID_BUTTON_ADD_MACRO, WConfiguration::OnAddMacroClick )
 
 #if defined(__WXGTK__)
     EVT_CHECKBOX( ID_CHECKBOX_AUTOHIDE, WConfiguration::OnCheckboxAutohideClick )
@@ -240,6 +247,8 @@ void WConfiguration::Init()
     m_choClickWindowBehaviour = NULL;
     m_stDocking = NULL;
     m_choDockingMode = NULL;
+    m_stScrollAmount = NULL;
+    m_spinScrollAmount = NULL;
 #if defined(__WXGTK__)
     m_chkAutohide = NULL;
 #endif
@@ -275,6 +284,10 @@ void WConfiguration::Init()
 #endif
     m_panelKeys = NULL;
     m_hotkeysSizer = NULL;
+    m_panelMacros = NULL;
+    m_macrosScroll = NULL;
+    m_macrosSizer = NULL;
+    m_btnAddMacro = NULL;
 #if defined(__WXGTK__)
     m_chkStartup = NULL;
 #endif
@@ -571,6 +584,14 @@ void WConfiguration::CreateControls()
     m_choDockingMode = new wxChoice( itemStaticBoxSizer59->GetStaticBox(), ID_CHOICE5, wxDefaultPosition, wxDefaultSize, m_choDockingModeStrings, 0 );
     itemFlexGridSizer61->Add(m_choDockingMode, 0, wxGROW|wxALIGN_CENTER_VERTICAL|wxALL, 5);
 
+    m_stScrollAmount = new wxStaticText( itemStaticBoxSizer59->GetStaticBox(), ID_STATIC_SCROLL_AMOUNT, _("Scroll amount:"), wxDefaultPosition, wxDefaultSize, 0 );
+    itemFlexGridSizer61->Add(m_stScrollAmount, 0, wxALIGN_LEFT|wxALIGN_CENTER_VERTICAL|wxALL, 5);
+
+    m_spinScrollAmount = new wxSpinCtrl( itemStaticBoxSizer59->GetStaticBox(), ID_SPINCTRL_SCROLL_AMOUNT, wxT("3"), wxDefaultPosition, wxSize(75, -1), wxSP_ARROW_KEYS, 1, 20, 3 );
+    if (WConfiguration::ShowToolTips())
+        m_spinScrollAmount->SetToolTip(_("Number of scroll steps per click\nwhen using Scroll Up / Scroll Down."));
+    itemFlexGridSizer61->Add(m_spinScrollAmount, 0, wxALIGN_LEFT|wxALIGN_CENTER_VERTICAL|wxALL, 5);
+
 #if defined(__WXGTK__)
     m_chkAutohide = new wxCheckBox( itemStaticBoxSizer59->GetStaticBox(), ID_CHECKBOX_AUTOHIDE, _("Auto-hide"), wxDefaultPosition, wxDefaultSize, 0 );
     m_chkAutohide->SetValue(false);
@@ -667,6 +688,25 @@ void WConfiguration::CreateControls()
     m_hotkeysSizer->AddGrowableCol(3);
 
     itemNotebook4->AddPage(itemPanel80, _("Hotkeys"));
+
+    m_panelMacros = new wxPanel( itemNotebook4, ID_PANEL_MACROS, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
+    wxBoxSizer* macrosOuterSizer = new wxBoxSizer(wxVERTICAL);
+    m_panelMacros->SetSizer(macrosOuterSizer);
+
+    wxStaticBox* macrosStaticBox = new wxStaticBox(m_panelMacros, wxID_ANY, _("Keyboard macros"));
+    wxStaticBoxSizer* macrosBoxSizer = new wxStaticBoxSizer(macrosStaticBox, wxVERTICAL);
+    macrosOuterSizer->Add(macrosBoxSizer, 1, wxGROW|wxALL, 5);
+
+    m_macrosScroll = new wxScrolledWindow( macrosBoxSizer->GetStaticBox(), ID_SCROLLED_MACROS, wxDefaultPosition, wxSize(-1, 240), wxVSCROLL|wxHSCROLL );
+    m_macrosScroll->SetScrollRate(5, 5);
+    m_macrosSizer = new wxBoxSizer(wxVERTICAL);
+    m_macrosScroll->SetSizer(m_macrosSizer);
+    macrosBoxSizer->Add(m_macrosScroll, 1, wxGROW|wxALL, 5);
+
+    m_btnAddMacro = new wxButton( macrosBoxSizer->GetStaticBox(), ID_BUTTON_ADD_MACRO, _("Add macro"), wxDefaultPosition, wxDefaultSize, 0 );
+    macrosBoxSizer->Add(m_btnAddMacro, 0, wxALIGN_LEFT|wxALL, 5);
+
+    itemNotebook4->AddPage(m_panelMacros, _("Macros"));
 
     wxPanel* itemPanel85 = new wxPanel( itemNotebook4, ID_PANEL_ADVANCED, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
     wxBoxSizer* itemBoxSizer86 = new wxBoxSizer(wxVERTICAL);
@@ -1000,6 +1040,8 @@ void WConfiguration::InitializeData ()
 		wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController().GetDesign());
 	m_choDockingMode->Select (
 		wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController().GetLocation());
+	m_spinScrollAmount->SetValue (
+		wxGetApp().GetController().GetPointerAction().GetDwellClick().GetScrollAmount());
 #if defined(__WXGTK__)
 	m_chkAutohide->SetValue (
 		wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController().GetAutohide() ? 1 : 0);	
@@ -1075,6 +1117,9 @@ void WConfiguration::InitializeData ()
 
 	// Check updates at startup
 	m_chkCheckUpdatesAtStartup->SetValue(wxGetApp().GetController().GetCheckUpdatesAtStartup());
+
+	// Macros list
+	RebuildMacrosUI();
 }
 
 void WConfiguration::UpdateGUIClickOptions()
@@ -1145,6 +1190,8 @@ void WConfiguration::EnableGUIClickWindowOptions(bool enable)
 	m_stBehaviour->Enable(enable);
     m_stDocking->Enable(enable);
     m_choDockingMode->Enable(enable);
+    m_stScrollAmount->Enable(enable);
+    m_spinScrollAmount->Enable(enable);
 #if defined(__WXGTK__)
 	m_chkAutohide->Enable(enable);
 #endif
@@ -1156,6 +1203,8 @@ void WConfiguration::EnableGUIClickWindowOptions(bool enable)
 		m_choClickWindowBehaviour->Enable(m_chkShowClickWin->IsChecked());
 		m_stDocking->Enable(m_chkShowClickWin->IsChecked());
 		m_choDockingMode->Enable(m_chkShowClickWin->IsChecked());
+		m_stScrollAmount->Enable(m_chkShowClickWin->IsChecked());
+		m_spinScrollAmount->Enable(m_chkShowClickWin->IsChecked());
 #if defined(__WXGTK__)
 		m_chkAutohide->Enable(m_chkShowClickWin->IsChecked());
 #endif        
@@ -1388,6 +1437,8 @@ void WConfiguration::OnCheckboxShowClickwinClick( wxCommandEvent& event )
 	m_choClickWindowBehaviour->Enable(m_chkShowClickWin->IsChecked());
 	m_stDocking->Enable(m_chkShowClickWin->IsChecked());
 	m_choDockingMode->Enable(m_chkShowClickWin->IsChecked());
+	m_stScrollAmount->Enable(m_chkShowClickWin->IsChecked());
+	m_spinScrollAmount->Enable(m_chkShowClickWin->IsChecked());
 #if defined(__WXGTK__)
 	m_chkAutohide->Enable(m_chkShowClickWin->IsChecked());	
 	if (	m_choDockingMode->GetCurrentSelection()== CClickWindowController::FLOATING_VERTICAL ||
@@ -2007,6 +2058,18 @@ void WConfiguration::OnChoiceClickWindowModeSelected( wxCommandEvent& event )
 	event.Skip(false);
 }
 
+/*!
+ * wxEVT_COMMAND_SPINCTRL_UPDATED event handler for ID_SPINCTRL_SCROLL_AMOUNT
+ */
+
+void WConfiguration::OnSpinctrlScrollAmountUpdated( wxSpinEvent& event )
+{
+	wxGetApp().GetController().GetPointerAction().GetDwellClick().
+		SetScrollAmount( m_spinScrollAmount->GetValue() );
+	Changed();
+	event.Skip(false);
+}
+
 
 #if defined(__WXGTK__)
 /*!
@@ -2043,6 +2106,324 @@ void WConfiguration::OnCheckboxCheckUpdatesClick(wxCommandEvent& event)
 	wxGetApp().GetController().SetCheckUpdatesAtStartup(m_chkCheckUpdatesAtStartup->GetValue());
 	event.Skip(false);
 	Changed();
+}
+
+struct MacroPresetKey {
+	wxKeyCode wxk;
+	char ch;
+	const wxChar* label;
+};
+
+static KeyboardCode GetPresetKeyboardCode(const MacroPresetKey& p)
+{
+	if (p.ch != 0)
+		return KeyboardCode::FromChar(p.ch);
+	return KeyboardCode::FromWXK(p.wxk);
+}
+
+static void PopulateMacroKeyChoice(wxChoice* choice, const KeyboardCode& current)
+{
+	static const MacroPresetKey kSpecials[] = {
+		{ WXK_SHIFT,   0, _T("Shift") },
+		{ WXK_CONTROL, 0, _T("Ctrl") },
+		{ WXK_ALT,     0, _T("Alt") },
+		{ WXK_SPACE,   0, _T("Space") },
+		{ WXK_TAB,     0, _T("Tab") },
+		{ WXK_RETURN,  0, _T("Enter") },
+		{ WXK_ESCAPE,  0, _T("Esc") },
+		{ WXK_BACK,    0, _T("Backspace") },
+		{ WXK_DELETE,  0, _T("Delete") },
+		{ WXK_UP,      0, _T("Up") },
+		{ WXK_DOWN,    0, _T("Down") },
+		{ WXK_LEFT,    0, _T("Left") },
+		{ WXK_RIGHT,   0, _T("Right") },
+		{ WXK_F1,      0, _T("F1") },
+		{ WXK_F2,      0, _T("F2") },
+		{ WXK_F3,      0, _T("F3") },
+		{ WXK_F4,      0, _T("F4") },
+		{ WXK_F5,      0, _T("F5") },
+		{ WXK_F6,      0, _T("F6") },
+		{ WXK_F7,      0, _T("F7") },
+		{ WXK_F8,      0, _T("F8") },
+		{ WXK_F9,      0, _T("F9") },
+		{ WXK_F10,     0, _T("F10") },
+		{ WXK_F11,     0, _T("F11") },
+		{ WXK_F12,     0, _T("F12") }
+	};
+
+	int selectedIdx = -1;
+	for (unsigned int i = 0; i < WXSIZEOF(kSpecials); ++i) {
+		KeyboardCode kc = GetPresetKeyboardCode(kSpecials[i]);
+		int idx = choice->Append(kSpecials[i].label, (void*)(intptr_t)kc.get_native());
+		if (kc == current) selectedIdx = idx;
+	}
+	for (char c = 'A'; c <= 'Z'; ++c) {
+		KeyboardCode kc = KeyboardCode::FromChar(c);
+		wxString lbl = wxString::Format(_T("%c"), c);
+		int idx = choice->Append(lbl, (void*)(intptr_t)kc.get_native());
+		if (kc == current) selectedIdx = idx;
+	}
+	for (char c = '0'; c <= '9'; ++c) {
+		KeyboardCode kc = KeyboardCode::FromChar(c);
+		wxString lbl = wxString::Format(_T("%c"), c);
+		int idx = choice->Append(lbl, (void*)(intptr_t)kc.get_native());
+		if (kc == current) selectedIdx = idx;
+	}
+
+	if (selectedIdx == -1 && current.is_valud()) {
+		wxString name = current.GetName();
+		if (name.IsEmpty())
+			name = wxString::Format(_T("Key %d"), current.get_native());
+		selectedIdx = choice->Append(name, (void*)(intptr_t)current.get_native());
+	}
+	if (selectedIdx >= 0)
+		choice->SetSelection(selectedIdx);
+}
+
+void WConfiguration::RebuildMacrosUI()
+{
+	if (!m_macrosScroll || !m_macrosSizer) return;
+
+	int vx = 0, vy = 0;
+	m_macrosScroll->GetViewStart(&vx, &vy);
+
+	m_macrosScroll->Freeze();
+	m_macrosScroll->DestroyChildren();
+	m_macrosSizer->Clear(false);
+
+	CMacroManager& mm = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController().GetMacroManager();
+	const std::vector<MacroEntry>& macros = mm.GetMacros();
+
+	for (size_t i = 0; i < macros.size(); ++i) {
+		if (i > 0) {
+			wxStaticLine* sep = new wxStaticLine(m_macrosScroll, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
+			m_macrosSizer->Add(sep, 0, wxEXPAND|wxTOP|wxBOTTOM, 3);
+		}
+
+		int baseId = FIRST_MACRO_CONTROL_ID + (int)(i * MACRO_CONTROL_STRIDE);
+		unsigned int keyCount = macros[i].keyCount;
+		if (keyCount < 1) keyCount = 1;
+		if (keyCount > MacroEntry::MAX_KEYS) keyCount = MacroEntry::MAX_KEYS;
+
+		// Row 1: key count selector, 1-3 key dropdowns + capture buttons, remove button
+		wxBoxSizer* row1 = new wxBoxSizer(wxHORIZONTAL);
+
+		wxArrayString countChoices;
+		countChoices.Add(_("1 key"));
+		countChoices.Add(_("2 keys"));
+		countChoices.Add(_("3 keys"));
+		wxChoice* countChoice = new wxChoice(m_macrosScroll, baseId + 0, wxDefaultPosition, wxSize(78, -1), countChoices);
+		countChoice->SetSelection((int)(keyCount - 1));
+		row1->Add(countChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+		countChoice->Connect(baseId + 0, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnMacroKeyCountSelected), NULL, this);
+
+		for (unsigned int slot = 0; slot < keyCount; ++slot) {
+			if (slot > 0) {
+				wxStaticText* plusTxt = new wxStaticText(m_macrosScroll, wxID_ANY, _T("+"));
+				row1->Add(plusTxt, 0, wxALIGN_CENTER_VERTICAL|wxLEFT|wxRIGHT, 2);
+			}
+
+			int keyId = baseId + 1 + (int)(slot * 2);
+			int capId = baseId + 2 + (int)(slot * 2);
+
+			wxChoice* keyChoice = new wxChoice(m_macrosScroll, keyId, wxDefaultPosition, wxSize(82, -1));
+			PopulateMacroKeyChoice(keyChoice, macros[i].keys[slot]);
+			row1->Add(keyChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 2);
+			keyChoice->Connect(keyId, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnMacroKeyChoiceSelected), NULL, this);
+
+			wxButton* capBtn = new wxButton(m_macrosScroll, capId, _T("..."), wxDefaultPosition, wxSize(28, -1));
+			if (WConfiguration::ShowToolTips())
+				capBtn->SetToolTip(_("Press a key to capture"));
+			row1->Add(capBtn, 0, wxALIGN_CENTER_VERTICAL);
+			capBtn->Connect(capId, wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WConfiguration::OnMacroCaptureClick), NULL, this);
+		}
+
+		row1->AddStretchSpacer(1);
+
+		wxButton* remBtn = new wxButton(m_macrosScroll, baseId + 11, _T("X"), wxDefaultPosition, wxSize(28, -1));
+		if (WConfiguration::ShowToolTips())
+			remBtn->SetToolTip(_("Remove"));
+		row1->Add(remBtn, 0, wxALIGN_CENTER_VERTICAL|wxLEFT, 4);
+		remBtn->Connect(baseId + 11, wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WConfiguration::OnMacroRemoveClick), NULL, this);
+
+		m_macrosSizer->Add(row1, 0, wxEXPAND|wxBOTTOM, 2);
+
+		// Row 2: Function, Interval (ms) OR Times (50 ms), Alt+Tab
+		wxBoxSizer* row2 = new wxBoxSizer(wxHORIZONTAL);
+
+		wxStaticText* funcLbl = new wxStaticText(m_macrosScroll, wxID_ANY, _("Function:"));
+		row2->Add(funcLbl, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+
+		wxArrayString modeChoices;
+		modeChoices.Add(_("Press and release"));
+		modeChoices.Add(_("Hold (ON/OFF)"));
+		modeChoices.Add(_("Repeat (ON/OFF)"));
+		modeChoices.Add(_("Repeat N times"));
+		wxChoice* modeChoice = new wxChoice(m_macrosScroll, baseId + 7, wxDefaultPosition, wxSize(130, -1), modeChoices);
+		modeChoice->SetSelection((int)macros[i].mode);
+		row2->Add(modeChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
+		modeChoice->Connect(baseId + 7, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnMacroModeChoiceSelected), NULL, this);
+
+		if (macros[i].mode == MACRO_BURST) {
+			wxStaticText* timesLbl = new wxStaticText(m_macrosScroll, wxID_ANY, _("Times:"));
+			row2->Add(timesLbl, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+
+			wxSpinCtrl* repSpin = new wxSpinCtrl(m_macrosScroll, baseId + 9,
+				wxString::Format(_T("%u"), macros[i].repeatCount),
+				wxDefaultPosition, wxSize(65, -1), wxSP_ARROW_KEYS, 1, 999, (int)macros[i].repeatCount);
+			row2->Add(repSpin, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+			repSpin->Connect(baseId + 9, wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(WConfiguration::OnMacroRepeatCountUpdated), NULL, this);
+
+			wxStaticText* fixedMsLbl = new wxStaticText(m_macrosScroll, wxID_ANY, _T("(50 ms)"));
+			row2->Add(fixedMsLbl, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
+		}
+		else {
+			wxStaticText* intLbl = new wxStaticText(m_macrosScroll, wxID_ANY, _("Interval (ms):"));
+			row2->Add(intLbl, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+
+			wxSpinCtrl* intSpin = new wxSpinCtrl(m_macrosScroll, baseId + 8,
+				wxString::Format(_T("%u"), macros[i].intervalMs),
+				wxDefaultPosition, wxSize(68, -1), wxSP_ARROW_KEYS, 10, 5000, (int)macros[i].intervalMs);
+			intSpin->Enable(macros[i].mode == MACRO_REPEAT);
+			row2->Add(intSpin, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
+			intSpin->Connect(baseId + 8, wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(WConfiguration::OnMacroIntervalUpdated), NULL, this);
+		}
+
+		wxCheckBox* altChk = new wxCheckBox(m_macrosScroll, baseId + 10, _T("Alt+Tab"));
+		altChk->SetValue(macros[i].useAltTab);
+		row2->Add(altChk, 0, wxALIGN_CENTER_VERTICAL);
+		altChk->Connect(baseId + 10, wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(WConfiguration::OnMacroAltTabClick), NULL, this);
+
+		m_macrosSizer->Add(row2, 0, wxEXPAND|wxLEFT|wxBOTTOM, 2);
+	}
+
+	m_macrosScroll->FitInside();
+	m_macrosScroll->Layout();
+	m_macrosScroll->Scroll(vx, vy);
+	m_macrosScroll->Thaw();
+}
+
+void WConfiguration::OnAddMacroClick( wxCommandEvent& event )
+{
+	CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+	cwc.GetMacroManager().AddMacro(MacroEntry(KeyboardCode::FromChar('A'), MACRO_HOLD, 50, false));
+	cwc.RefreshMacros();
+	RebuildMacrosUI();
+	Changed();
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroKeyCountSelected( wxCommandEvent& event )
+{
+	size_t idx = (size_t)((event.GetId() - FIRST_MACRO_CONTROL_ID) / MACRO_CONTROL_STRIDE);
+	unsigned int count = (unsigned int)(event.GetSelection() + 1);
+	CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+	cwc.GetMacroManager().SetMacroKeyCount(idx, count);
+	cwc.RefreshMacros();
+	Changed();
+	CallAfter(&WConfiguration::RebuildMacrosUI);
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroKeyChoiceSelected( wxCommandEvent& event )
+{
+	int rel = event.GetId() - FIRST_MACRO_CONTROL_ID;
+	size_t idx = (size_t)(rel / MACRO_CONTROL_STRIDE);
+	int offset = rel % MACRO_CONTROL_STRIDE;
+	unsigned int slot = (unsigned int)((offset - 1) / 2);
+	wxChoice* choice = wxDynamicCast(event.GetEventObject(), wxChoice);
+	if (choice) {
+		int sel = choice->GetSelection();
+		if (sel != wxNOT_FOUND) {
+			int nativeKey = (int)(intptr_t)choice->GetClientData(sel);
+			CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+			cwc.GetMacroManager().SetMacroKey(idx, slot, KeyboardCode(nativeKey));
+			cwc.RefreshMacros();
+			Changed();
+		}
+	}
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroCaptureClick( wxCommandEvent& event )
+{
+	int rel = event.GetId() - FIRST_MACRO_CONTROL_ID;
+	size_t idx = (size_t)(rel / MACRO_CONTROL_STRIDE);
+	int offset = rel % MACRO_CONTROL_STRIDE;
+	unsigned int slot = (unsigned int)((offset - 2) / 2);
+	WGetKey dlgGetKey(this);
+	if (dlgGetKey.ShowModal() == wxID_YES) {
+		KeyboardCode kc = dlgGetKey.GetKeyCode();
+		if (kc.is_valud()) {
+			CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+			cwc.GetMacroManager().SetMacroKey(idx, slot, kc);
+			cwc.RefreshMacros();
+			Changed();
+			CallAfter(&WConfiguration::RebuildMacrosUI);
+		}
+	}
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroModeChoiceSelected( wxCommandEvent& event )
+{
+	size_t idx = (size_t)((event.GetId() - FIRST_MACRO_CONTROL_ID) / MACRO_CONTROL_STRIDE);
+	EMacroMode mode = (EMacroMode)event.GetSelection();
+	CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+	cwc.GetMacroManager().SetMacroMode(idx, mode);
+	cwc.RefreshMacros();
+	Changed();
+	CallAfter(&WConfiguration::RebuildMacrosUI);
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroIntervalUpdated( wxSpinEvent& event )
+{
+	size_t idx = (size_t)((event.GetId() - FIRST_MACRO_CONTROL_ID) / MACRO_CONTROL_STRIDE);
+	int val = event.GetInt();
+	if (val < 10) val = 10;
+	if (val > 5000) val = 5000;
+	CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+	cwc.GetMacroManager().SetMacroInterval(idx, (unsigned int)val);
+	cwc.RefreshMacros();
+	Changed();
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroRepeatCountUpdated( wxSpinEvent& event )
+{
+	size_t idx = (size_t)((event.GetId() - FIRST_MACRO_CONTROL_ID) / MACRO_CONTROL_STRIDE);
+	int val = event.GetInt();
+	if (val < 1) val = 1;
+	if (val > 999) val = 999;
+	CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+	cwc.GetMacroManager().SetMacroRepeatCount(idx, (unsigned int)val);
+	cwc.RefreshMacros();
+	Changed();
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroAltTabClick( wxCommandEvent& event )
+{
+	size_t idx = (size_t)((event.GetId() - FIRST_MACRO_CONTROL_ID) / MACRO_CONTROL_STRIDE);
+	CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+	cwc.GetMacroManager().SetMacroAltTab(idx, event.IsChecked());
+	cwc.RefreshMacros();
+	Changed();
+	event.Skip(false);
+}
+
+void WConfiguration::OnMacroRemoveClick( wxCommandEvent& event )
+{
+	size_t idx = (size_t)((event.GetId() - FIRST_MACRO_CONTROL_ID) / MACRO_CONTROL_STRIDE);
+	wxWindow* btn = wxDynamicCast(event.GetEventObject(), wxWindow);
+	if (btn) btn->Disable();
+	CClickWindowController& cwc = wxGetApp().GetController().GetPointerAction().GetDwellClick().GetClickWindowController();
+	cwc.GetMacroManager().RemoveMacro(idx);
+	cwc.RefreshMacros();
+	Changed();
+	CallAfter(&WConfiguration::RebuildMacrosUI);
+	event.Skip(false);
 }
 
 
