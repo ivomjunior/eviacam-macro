@@ -468,8 +468,13 @@ void WXAppBar::OnSize( wxSizeEvent& event )
 void WXAppBar::OnMove( wxMoveEvent& event )
 {
 #if defined(__WXMSW__)
-	SetSize(m_X, m_Y, m_Width, m_Height, 0);
-	Raise ();
+	if (m_currentDockingMode != NON_DOCKED && IsShown()) {
+		wxRect r = GetRect();
+		if (r.GetX() != m_X || r.GetY() != m_Y || r.GetWidth() != m_Width || r.GetHeight() != m_Height) {
+			SetSize(m_X, m_Y, m_Width, m_Height, 0);
+		}
+		Raise ();
+	}
 #endif
 	//wxPoint p= event.GetPosition();
 	
@@ -860,42 +865,59 @@ void WXAppBar::SetAutohideModeStep ()
 
 void WXAppBar::SetDockedModeStep1()
 {
-	// TODO: manage different docking locations on windows
-	APPBARDATA abd;		
+	long style = GetWindowStyleFlag();
+	if (style & wxCAPTION) {
+		SetWindowStyleFlag(style & ~wxCAPTION);
+		Refresh();
+	}
 
-	// Set metrics (TOP location only)
-	wxSize proposedSize= DoGetBestSize();
-	m_X= 0;
-	m_Y= 0;
-	m_Width= GetSystemMetrics(SM_CXSCREEN);
-	m_Height= proposedSize.GetHeight();	
+	Fit();
+	wxSize proposedSize = GetSize();
 
-	// Register appbar
-	abd.cbSize= sizeof(APPBARDATA);
-	abd.hWnd= (HWND) GetHandle();
-	abd.uCallbackMessage= 12345; //WX_APPBAR_CALLBACK; // TODO: respond to these callback messages
-	SHAppBarMessage (ABM_NEW, &abd);
+	RECT workArea;
+	if (!SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0)) {
+		workArea.left = 0;
+		workArea.top = 0;
+		workArea.right = GetSystemMetrics(SM_CXSCREEN);
+		workArea.bottom = GetSystemMetrics(SM_CYSCREEN);
+	}
 
-	// Set size
-	abd.uEdge= ABE_TOP;
-	abd.rc.left = m_X;
-	abd.rc.top = m_Y;
-	abd.rc.right = m_X + m_Width;
-	abd.rc.bottom = m_Y + m_Height;
+	int workWidth = workArea.right - workArea.left;
+	int workHeight = workArea.bottom - workArea.top;
 
-	SHAppBarMessage(ABM_QUERYPOS,&abd);	// Correct size if needed
+	m_Width = proposedSize.GetWidth();
+	m_Height = proposedSize.GetHeight();
+	if (m_Width > workWidth) m_Width = workWidth;
+	if (m_Height > workHeight) m_Height = workHeight;
 
-	m_X= abd.rc.left;
-	m_Y= abd.rc.top;		
-	m_Width= abd.rc.right - m_X;
-	// Re-calculate bottom corner
-	abd.rc.bottom = m_Y + m_Height;		
-	SHAppBarMessage(ABM_SETPOS, &abd);
+	switch (m_currentDockingMode) {
+	case TOP_DOCKED:
+		m_X = workArea.left;
+		m_Y = workArea.top;
+		break;
+	case BOTTOM_DOCKED:
+		m_X = workArea.left + (workWidth - m_Width) / 2;
+		m_Y = workArea.bottom - m_Height;
+		break;
+	case LEFT_DOCKED:
+		m_X = workArea.left;
+		m_Y = workArea.top;
+		break;
+	case RIGHT_DOCKED:
+		m_X = workArea.right - m_Width;
+		m_Y = workArea.top;
+		break;
+	case NON_DOCKED:
+	default:
+		assert (false);
+		return;
+	}
 }
 
 void WXAppBar::SetDockedModeStep2()
 {
 	SetSize(m_X, m_Y, m_Width, m_Height, 0);
+	Layout();
 	Raise();
 }
 
@@ -906,11 +928,7 @@ void WXAppBar::UnSetDockedModeStep1()
 
 void WXAppBar::UnSetDockedModeStep2()
 {
-	// Unregister app bar
-	APPBARDATA abd;	
-	abd.cbSize= sizeof(APPBARDATA);
-	abd.hWnd= (HWND) GetHandle();	
-	SHAppBarMessage (ABM_REMOVE, &abd);
+	Fit();
 }
 
 void WXAppBar::SetAutohideModeStep ()
@@ -926,6 +944,16 @@ bool WXAppBar::Show (bool show)
 	// If no docking enabled, simply forward the call
 	if (m_currentDockingMode == NON_DOCKED) {
 		m_firstTime= false;
+#if defined(__WXMSW__)
+		if (show) {
+			long style = GetWindowStyleFlag();
+			if (!(style & wxCAPTION)) {
+				SetWindowStyleFlag(style | wxCAPTION);
+				Refresh();
+			}
+			Fit();
+		}
+#endif
 		return wxDialog::Show (show);
 	}
 	else {
