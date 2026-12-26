@@ -234,6 +234,7 @@ jobs:
             '/DWIN32', '/DNDEBUG', '/D_WINDOWS', '/DUNICODE', '/D_UNICODE',
             '/DNOPCH', '/D__WXMSW__', '/DWXUSINGDLL', '/D_WIN32_WINNT=0x0601',
             '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS',
+            '/D_HAS_STD_BYTE=0',
             '/DEVIACAM_HAS_OPENVINO=1',
             '/I', 'build_win\gen_inc',
             '/I', '.',
