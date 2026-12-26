@@ -635,14 +635,14 @@ bool CExpressionManager::ExtractFeatureVector(const cv::Mat& bgrImage, const Det
 		}
 
 		// Build 586-float normalized feature vector
-		cv::Mat gray, grayEq, small;
+		cv::Mat gray, grayEq, smallPatch;
 		cv::cvtColor(alignedBgr, gray, cv::COLOR_BGR2GRAY);
 		cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.0, cv::Size(4, 4));
 		clahe->apply(gray, grayEq);
-		cv::resize(grayEq, small, cv::Size(24, 24), 0, 0, cv::INTER_AREA);
+		cv::resize(grayEq, smallPatch, cv::Size(24, 24), 0, 0, cv::INTER_AREA);
 
 		cv::Mat patchF;
-		small.convertTo(patchF, CV_32F);
+		smallPatch.convertTo(patchF, CV_32F);
 		patchF = patchF.reshape(1, 1); // 1x576
 		cv::Scalar meanVal = cv::mean(patchF);
 		patchF -= meanVal[0];
