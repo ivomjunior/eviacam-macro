@@ -1325,3 +1325,69 @@ msgstr "Vezes:"
 #: ../src/wconfiguration.cpp:2216
 msgid "Interval (ms):"
 msgstr "Intervalo (ms):"
+
+#: ../src/wconfiguration.cpp:800
+msgid "Recognize only my face"
+msgstr "Reconhecer apenas o meu rosto"
+
+#: ../src/wconfiguration.cpp:804
+msgid "Train my face..."
+msgstr "Treinar meu rosto..."
+
+#: ../src/wconfiguration.cpp:807
+msgid "Clear"
+msgstr "Limpar"
+
+#: ../src/wconfiguration.cpp:1505
+msgid "AI face models not available (using Haar fallback)."
+msgstr "Modelos de IA indisponíveis (usando modo Haar)."
+
+#: ../src/wconfiguration.cpp:1508
+#, c-format
+msgid "Face profile trained (%lu samples)"
+msgstr "Perfil facial treinado (%lu amostras)"
+
+#: ../src/wconfiguration.cpp:1511
+msgid "No face enrolled yet."
+msgstr "Nenhum rosto treinado ainda."
+
+#: ../src/wfaceenrolldialog.cpp:24
+msgid "Train My Face"
+msgstr "Treinar Meu Rosto"
+
+#: ../src/wfaceenrolldialog.cpp:38
+msgid ""
+"Follow the instructions below to register your face.\n"
+"Keep only your face visible in front of the camera."
+msgstr ""
+"Siga as instruções abaixo para cadastrar o seu rosto.\n"
+"Mantenha apenas o seu rosto visível em frente à câmera."
+
+#: ../src/wfaceenrolldialog.cpp:41
+msgid "Look straight ahead (normal position)"
+msgstr "Olhe para frente (posição normal)"
+
+#: ../src/wfaceenrolldialog.cpp:52
+msgid "Position your face in front of the camera..."
+msgstr "Posicione o seu rosto em frente à câmera..."
+
+#: ../src/wfaceenrolldialog.cpp:94
+msgid "Turn your head slightly to the LEFT"
+msgstr "Vire a cabeça levemente para a ESQUERDA"
+
+#: ../src/wfaceenrolldialog.cpp:97
+msgid "Turn your head slightly to the RIGHT"
+msgstr "Vire a cabeça levemente para a DIREITA"
+
+#: ../src/wfaceenrolldialog.cpp:100
+msgid "Tilt your head slightly UP"
+msgstr "Incline a cabeça levemente para CIMA"
+
+#: ../src/wfaceenrolldialog.cpp:103
+msgid "Tilt your head slightly DOWN"
+msgstr "Incline a cabeça levemente para BAIXO"
+
+#: ../src/wfaceenrolldialog.cpp:107
+#, c-format
+msgid "Capturing sample %d of %d..."
+msgstr "Capturando amostra %d de %d..."

@@ -481,6 +481,8 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClCompile Include="hotkeymanager.cpp" />
     <ClCompile Include="macroicon.cpp" />
     <ClCompile Include="macromanager.cpp" />
+    <ClCompile Include="faceidentity.cpp" />
+    <ClCompile Include="wfaceenrolldialog.cpp" />
     <ClCompile Include="paths.cpp" />
     <ClCompile Include="pointeraction.cpp" />
     <ClCompile Include="viacamcontroller.cpp" />
@@ -516,6 +518,8 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClInclude Include="hotkeymanager.h" />
     <ClInclude Include="macroicon.h" />
     <ClInclude Include="macromanager.h" />
+    <ClInclude Include="faceidentity.h" />
+    <ClInclude Include="wfaceenrolldialog.h" />
     <ClInclude Include="langnames-utf8.h" />
     <ClInclude Include="mousecommand.h" />
     <ClInclude Include="paths.h" />

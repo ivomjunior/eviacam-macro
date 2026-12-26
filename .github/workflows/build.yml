@@ -52,6 +52,23 @@ jobs:
           7z x -y -oC:\deps $cvDst | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Failed to extract OpenCV 4.6.0' }
 
+          # Download YuNet & SFace ONNX models for OpenCV 4.6.0
+          New-Item -ItemType Directory -Force -Path 'C:\deps\models' | Out-Null
+          $yunetUrl = 'https://github.com/opencv/opencv_zoo/raw/c97242ce7f2a554e288b50eabd9f5df957e78801/models/face_detection_yunet/face_detection_yunet_2022mar.onnx'
+          $sfaceUrl = 'https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx'
+          $yunetDst = 'C:\deps\models\face_detection_yunet_2022mar.onnx'
+          $sfaceDst = 'C:\deps\models\face_recognition_sface_2021dec.onnx'
+
+          Write-Host 'Downloading YuNet 2022mar ONNX model...'
+          curl.exe -fL --retry 3 -o $yunetDst $yunetUrl
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download YuNet ONNX model' }
+          if ((Get-Item $yunetDst).Length -lt 200000) { throw 'YuNet ONNX model file is too small' }
+
+          Write-Host 'Downloading SFace 2021dec ONNX model...'
+          curl.exe -fL --retry 3 -o $sfaceDst $sfaceUrl
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download SFace ONNX model' }
+          if ((Get-Item $sfaceDst).Length -lt 30000000) { throw 'SFace ONNX model file is too small' }
+
           Write-Host 'wxWidgets lib dirs:'
           Get-ChildItem -Path 'C:\deps\wxwidgets\lib' -Directory | Select-Object -ExpandProperty FullName
           Write-Host 'OpenCV build dirs:'
@@ -252,6 +269,10 @@ jobs:
 
           Copy-Item -Path 'src\resources' -Destination 'build_win\dist\resources' -Recurse -Force
           Copy-Item -Path 'src\data\haarcascade_frontalface_default.xml' -Destination 'build_win\dist\' -Force
+          if (Test-Path 'C:\deps\models') {
+            New-Item -ItemType Directory -Force -Path 'build_win\dist\models' | Out-Null
+            Copy-Item -Path 'C:\deps\models\*.onnx' -Destination 'build_win\dist\models\' -Force
+          }
           Copy-Item -Path 'doc\*.png' -Destination 'build_win\dist\' -Force
           Copy-Item -Path 'doc\*.wav' -Destination 'build_win\dist\' -Force
           Copy-Item -Path 'THANKS' -Destination 'build_win\dist\' -Force

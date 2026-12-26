@@ -100,6 +100,9 @@ class wxScrolledWindow;
 #define ID_PANEL_MACROS 10134
 #define ID_SCROLLED_MACROS 10135
 #define ID_BUTTON_ADD_MACRO 10136
+#define ID_CHECKBOX_ONLY_MY_FACE 10137
+#define ID_BUTTON_ENROLL_FACE 10138
+#define ID_BUTTON_CLEAR_FACE 10139
 #define ID_CHECKBOX_AUTOHIDE 10113
 #define ID_STATICBOX_GESTURE_CLICK 10008
 #define ID_CHECKBOX 10034
@@ -291,6 +294,10 @@ private:
     /// wxEVT_COMMAND_CHECKBOX_CLICKED event handler for ID_CHECKBOX_AUTO_LOCATE_FACE
     void OnCheckboxAutoLocateFaceClick( wxCommandEvent& event );
 
+    void OnCheckboxOnlyMyFaceClick( wxCommandEvent& event );
+    void OnButtonEnrollFaceClick( wxCommandEvent& event );
+    void OnButtonClearFaceClick( wxCommandEvent& event );
+
     /// wxEVT_COMMAND_CHOICE_SELECTED event handler for ID_CHOICE4
     void OnChoCpuUsageSelected( wxCommandEvent& event );
 
@@ -368,6 +375,7 @@ private:
 
 	void CreateHotkey (const eviacam::HotKey& kc, wxWindow* parent, wxSizer* sizer);
 	void RebuildMacrosUI ();
+	void UpdateFaceIdentityUI ();
 
     /// Should we show tooltips?
     static bool ShowToolTips();
@@ -464,6 +472,10 @@ private:
     wxButton* m_btntOnScreenKeyboardCommand;
     wxStaticBox* m_sizerFaceLocalization;
     wxCheckBox* m_chkAutoLocateFace;
+    wxCheckBox* m_chkOnlyMyFace;
+    wxButton* m_btnEnrollFace;
+    wxButton* m_btnClearFace;
+    wxStaticText* m_staticFaceProfileStatus;
     wxStaticText* m_staticCpuUsage;
     wxChoice* m_choCpuUsage;
     wxCheckBox* m_chkEnableWhenFaceDetected;

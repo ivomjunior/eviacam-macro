@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <wx/msgdlg.h>
 #include <wx/stdpaths.h>
+#include <wx/filename.h>
 
 // Constants
 #define DEFAULT_TRACK_AREA_WIDTH_PERCENT 0.50f
@@ -74,6 +75,14 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 , m_lockedFaceBox()
 , m_lastFaceConfirmMs(0)
 , m_lowCornersFrames(0)
+, m_onlyMyFace(false)
+, m_lastIdentityVerifyMs(0)
+, m_hasFaceLandmarks(false)
+, m_enrollActive(false)
+, m_enrollCompleted(false)
+, m_enrollFaceVisible(false)
+, m_enrollTarget(20)
+, m_lastEnrollSampleMs(0)
 {
 	InitDefaults();
 
@@ -81,9 +90,28 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 	m_trackAreaTimeout.SetWaitTimeMs(COLOR_DEGRADATION_TIME);
 
 	//
-	// Load face haarcascade
-	// 
-	wxString cascadePath (eviacam::GetDataDir() + _T("/haarcascade_frontalface_default.xml"));
+	// Load YuNet & SFace ONNX models (OpenCV 4.6+)
+	//
+	wxString dataDir = eviacam::GetDataDir();
+	wxString yunetPath = dataDir + _T("/models/face_detection_yunet_2022mar.onnx");
+	wxString sfacePath = dataDir + _T("/models/face_recognition_sface_2021dec.onnx");
+	if (!wxFileName::FileExists(yunetPath))
+		yunetPath = dataDir + _T("/face_detection_yunet_2022mar.onnx");
+	if (!wxFileName::FileExists(sfacePath))
+		sfacePath = dataDir + _T("/face_recognition_sface_2021dec.onnx");
+
+	m_faceIdentity.LoadModels(
+		std::string(yunetPath.mb_str(wxConvUTF8)),
+		std::string(sfacePath.mb_str(wxConvUTF8)));
+
+	// Load previously enrolled personal face profile if available
+	wxString profilePath = GetFaceProfilePath();
+	m_faceIdentity.LoadProfile(std::string(profilePath.mb_str(wxConvUTF8)));
+
+	//
+	// Load face haarcascade (fallback if YuNet ONNX model is unavailable)
+	//
+	wxString cascadePath (dataDir + _T("/haarcascade_frontalface_default.xml"));
 	bool result = safeHaarCascadeLoad(m_faceCascade, cascadePath.mb_str(wxConvUTF8));
 	if (!result) {
 		// For OpenCV 2 on linux
@@ -97,13 +125,13 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 			"/usr/share/OpenCV/haarcascades/haarcascade_frontalface_default.xml");
 	}
 
-    if (!result) {
+	if (!result) {
 		// For OpenCV 4	on linux
 		result = safeHaarCascadeLoad(m_faceCascade,
 			"/usr/share/opencv4/haarcascades/haarcascade_frontalface_default.xml");
 	}
-	
-	if (!result) {
+
+	if (!result && !m_faceIdentity.HasDetector()) {
 		wxMessageDialog dlg (NULL, _("The face localization option is not enabled."),
 			_T("Enable Viacam"), wxICON_ERROR | wxOK );
 		dlg.ShowModal();
@@ -124,11 +152,99 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 }
 
 CVisionPipeline::~CVisionPipeline () {
-	if (!m_faceCascade.empty()) {
+	if (!m_faceCascade.empty() || m_faceIdentity.HasDetector()) {
 		m_isRunning= false;
 		m_condition.Signal();
 		Wait();
 	}
+}
+
+wxString CVisionPipeline::GetFaceProfilePath() const
+{
+	wxString userDir = wxStandardPaths::Get().GetUserDataDir();
+	return userDir + wxFileName::GetPathSeparator() + _T("face_profile.yml");
+}
+
+void CVisionPipeline::SetOnlyMyFace(bool state)
+{
+	m_imageCopyMutex.Enter();
+	m_onlyMyFace = state;
+	m_lastIdentityVerifyMs = 0;
+	if (state) {
+		m_faceLocked = false;
+	}
+	m_imageCopyMutex.Leave();
+}
+
+size_t CVisionPipeline::GetEnrolledFaceCount() const
+{
+	m_imageCopyMutex.Enter();
+	size_t cnt = m_faceIdentity.GetEnrolledCount();
+	m_imageCopyMutex.Leave();
+	return cnt;
+}
+
+bool CVisionPipeline::HasEnrolledFaceProfile() const
+{
+	m_imageCopyMutex.Enter();
+	bool has = m_faceIdentity.HasEnrolledProfile();
+	m_imageCopyMutex.Leave();
+	return has;
+}
+
+void CVisionPipeline::ClearEnrolledFaceProfile()
+{
+	m_imageCopyMutex.Enter();
+	m_faceIdentity.ClearEnrolled();
+	m_onlyMyFace = false;
+	m_faceLocked = false;
+	m_lastIdentityVerifyMs = 0;
+	m_imageCopyMutex.Leave();
+
+	wxString profilePath = GetFaceProfilePath();
+	if (wxFileName::FileExists(profilePath)) {
+		wxRemoveFile(profilePath);
+	}
+}
+
+bool CVisionPipeline::StartFaceEnrollment(int targetSamples)
+{
+	if (!IsFaceIdentityAvailable()) return false;
+	if (targetSamples < 5) targetSamples = 5;
+	if (targetSamples > 40) targetSamples = 40;
+
+	m_imageCopyMutex.Enter();
+	m_enrollSamples.clear();
+	m_enrollTarget = targetSamples;
+	m_enrollCompleted = false;
+	m_enrollFaceVisible = false;
+	m_lastEnrollSampleMs = 0;
+	m_enrollActive = true;
+	m_imageCopyMutex.Leave();
+
+	m_condition.Signal();
+	return true;
+}
+
+void CVisionPipeline::CancelFaceEnrollment()
+{
+	m_imageCopyMutex.Enter();
+	m_enrollActive = false;
+	m_enrollCompleted = false;
+	m_enrollFaceVisible = false;
+	m_enrollSamples.clear();
+	m_imageCopyMutex.Leave();
+}
+
+void CVisionPipeline::GetFaceEnrollmentProgress(bool& active, int& captured, int& target, bool& completed, bool& faceVisible) const
+{
+	m_imageCopyMutex.Enter();
+	active = m_enrollActive;
+	captured = (int)m_enrollSamples.size();
+	target = m_enrollTarget;
+	completed = m_enrollCompleted;
+	faceVisible = m_enrollFaceVisible;
+	m_imageCopyMutex.Leave();
 }
 
 wxThreadError CVisionPipeline::Create(unsigned int stackSize)
@@ -136,7 +252,7 @@ wxThreadError CVisionPipeline::Create(unsigned int stackSize)
 	return wxThread::Create (stackSize);
 }
 
-// Low-priority secondary thread where face localization occurs
+// Low-priority secondary thread where face localization & identity recognition occur
 wxThread::ExitCode CVisionPipeline::Entry( )
 {
 	unsigned long ts1 = 0;
@@ -146,40 +262,311 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 			break;
 		}
 
+		bool enrollActive = false;
+		m_imageCopyMutex.Enter();
+		enrollActive = m_enrollActive;
+		m_imageCopyMutex.Leave();
+
+		unsigned long period = enrollActive ? 250UL : (unsigned long)m_threadPeriod;
 		unsigned long now = CTimeUtil::GetMiliCount();
-		if (now - ts1>= (unsigned long) m_threadPeriod) {
+		if (now - ts1 >= period) {
 			ts1 = CTimeUtil::GetMiliCount();
-			if (m_imgPrev.empty()) continue;
+
 			m_imageCopyMutex.Enter();
-			m_imgPrev.copyTo(m_imgThread);
+			if (m_imgColorPrev.empty()) {
+				m_imageCopyMutex.Leave();
+				continue;
+			}
+			m_imgColorPrev.copyTo(m_imgThread);
+			enrollActive = m_enrollActive;
 			m_imageCopyMutex.Leave();
 
-			ComputeFaceTrackArea(m_imgThread);
+			if (enrollActive) {
+				ProcessFaceEnrollmentFrame(m_imgThread);
+			}
+			else {
+				ComputeFaceTrackArea(m_imgThread);
+			}
 		}
 	}
 	return 0;
 }
 
-void CVisionPipeline::ComputeFaceTrackArea (const cv::Mat& image)
+void CVisionPipeline::ProcessFaceEnrollmentFrame(const cv::Mat& colorImage)
+{
+	if (colorImage.empty() || colorImage.channels() != 3) return;
+	if (!IsFaceIdentityAvailable()) {
+		CancelFaceEnrollment();
+		return;
+	}
+
+	std::vector<DetectedFace> detected;
+	m_faceIdentity.DetectFaces(colorImage, detected);
+
+	int bestIdx = -1;
+	float bestArea = 0.0f;
+	for (size_t i = 0; i < detected.size(); ++i) {
+		if (detected[i].detScore < 0.75f) continue;
+		float area = (float)(detected[i].box.width * detected[i].box.height);
+		if (area > bestArea) {
+			bestArea = area;
+			bestIdx = (int)i;
+		}
+	}
+
+	if (bestIdx < 0) {
+		m_imageCopyMutex.Enter();
+		m_enrollFaceVisible = false;
+		m_imageCopyMutex.Leave();
+		return;
+	}
+
+	const DetectedFace& face = detected[bestIdx];
+	unsigned long nowMs = CTimeUtil::GetMiliCount();
+
+	bool needCapture = false;
+	m_imageCopyMutex.Enter();
+	m_enrollFaceVisible = true;
+	if (m_enrollActive && (m_lastEnrollSampleMs == 0 || (nowMs >= m_lastEnrollSampleMs && (nowMs - m_lastEnrollSampleMs) >= 250UL))) {
+		needCapture = true;
+	}
+	m_imageCopyMutex.Leave();
+
+	if (!needCapture) return;
+
+	cv::Mat embedding;
+	if (!m_faceIdentity.ExtractEmbedding(colorImage, face, embedding))
+		return;
+
+	bool finishNow = false;
+	std::vector<cv::Mat> samplesToSave;
+
+	m_imageCopyMutex.Enter();
+	if (m_enrollActive) {
+		m_enrollSamples.push_back(embedding);
+		m_lastEnrollSampleMs = CTimeUtil::GetMiliCount();
+		if ((int)m_enrollSamples.size() >= m_enrollTarget) {
+			samplesToSave = m_enrollSamples;
+			m_faceIdentity.SetEnrolledEmbeddings(m_enrollSamples);
+			m_onlyMyFace = true;
+			m_enrollActive = false;
+			m_enrollCompleted = true;
+			m_faceLocation = face.box;
+			m_faceLocationStatus = 1;
+			m_faceLocked = true;
+			m_lastFaceConfirmMs = m_lastEnrollSampleMs;
+			m_lastIdentityVerifyMs = m_lastEnrollSampleMs;
+			if (face.hasLandmarks) {
+				m_hasFaceLandmarks = true;
+				m_rightEye = face.rightEye;
+				m_leftEye = face.leftEye;
+				m_noseTip = face.noseTip;
+				m_rightMouth = face.rightMouth;
+				m_leftMouth = face.leftMouth;
+			}
+			finishNow = true;
+		}
+	}
+	m_imageCopyMutex.Leave();
+
+	if (finishNow) {
+		wxString userDir = wxStandardPaths::Get().GetUserDataDir();
+		if (!wxDirExists(userDir)) {
+			wxFileName::Mkdir(userDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+		}
+		wxString profilePath = GetFaceProfilePath();
+		m_faceIdentity.SaveProfile(std::string(profilePath.mb_str(wxConvUTF8)));
+		m_waitTime.Reset();
+		m_trackAreaTimeout.Reset();
+	}
+}
+
+void CVisionPipeline::ComputeFaceTrackArea (const cv::Mat& colorImage)
 {
 	if (!m_trackFace) return;
-	if (image.empty() || image.cols < 20 || image.rows < 20) return;
+	if (colorImage.empty() || colorImage.cols < 20 || colorImage.rows < 20) return;
 
 	bool locked = false;
 	cv::Rect2f lockedBox;
 	unsigned long lastConfirmMs = 0;
+	unsigned long lastVerifyMs = 0;
 	int currentStatus = 0;
+	bool onlyMyFace = false;
+	bool hasProfile = false;
 
 	m_imageCopyMutex.Enter();
 	locked = m_faceLocked;
 	lockedBox = m_lockedFaceBox;
 	lastConfirmMs = m_lastFaceConfirmMs;
+	lastVerifyMs = m_lastIdentityVerifyMs;
 	currentStatus = m_faceLocationStatus;
+	onlyMyFace = m_onlyMyFace;
+	hasProfile = m_faceIdentity.HasEnrolledProfile();
 	m_imageCopyMutex.Leave();
 
 	if (currentStatus != 0) return; // Pending update not yet consumed by tracker
 
 	const unsigned long nowMs = CTimeUtil::GetMiliCount();
+
+	//
+	// Primary path: YuNet detector (+ optional SFace identity verification)
+	//
+	if (m_faceIdentity.HasDetector()) {
+		std::vector<DetectedFace> detected;
+		m_faceIdentity.DetectFaces(colorImage, detected);
+
+		if (detected.empty()) {
+			if (locked && nowMs >= lastConfirmMs && (nowMs - lastConfirmMs) >= 3000UL) {
+				m_imageCopyMutex.Enter();
+				m_faceLocked = false;
+				m_imageCopyMutex.Leave();
+			}
+			return;
+		}
+
+		const bool useIdentity = (onlyMyFace && hasProfile && m_faceIdentity.HasRecognizer());
+		const bool hasLockedBox = (locked && lockedBox.width >= 20.0f && lockedBox.height >= 20.0f);
+		const float refCx = hasLockedBox ? (lockedBox.x + lockedBox.width * 0.5f) : (colorImage.cols * 0.5f);
+		const float refCy = hasLockedBox ? (lockedBox.y + lockedBox.height * 0.5f) : (colorImage.rows * 0.5f);
+		const float maxDim = hasLockedBox ? (std::max)(lockedBox.width, lockedBox.height) : 100.0f;
+
+		auto isNearLocked = [&](const cv::Rect& cand) -> bool {
+			if (!hasLockedBox) return false;
+			float ccx = cand.x + cand.width * 0.5f;
+			float ccy = cand.y + cand.height * 0.5f;
+			float dist = (float)std::hypot(ccx - refCx, ccy - refCy);
+			if (dist > 0.45f * maxDim) return false;
+			float wRatio = (float)cand.width / lockedBox.width;
+			float hRatio = (float)cand.height / lockedBox.height;
+			return (wRatio >= 0.65f && wRatio <= 1.50f && hRatio >= 0.65f && hRatio <= 1.50f);
+		};
+
+		int chosenIdx = -1;
+		bool hardAcquire = false;
+
+		if (useIdentity) {
+			bool singleNearLocked = (detected.size() == 1 && isNearLocked(detected[0].box));
+			bool needVerify = (!locked || detected.size() > 1 || !singleNearLocked ||
+				lastVerifyMs == 0 || (nowMs >= lastVerifyMs && (nowMs - lastVerifyMs) >= 1500UL));
+
+			if (needVerify) {
+				float bestScore = -1.0f;
+				const float thresh = m_faceIdentity.GetMatchThreshold();
+				for (size_t i = 0; i < detected.size(); ++i) {
+					cv::Mat emb;
+					if (!m_faceIdentity.ExtractEmbedding(colorImage, detected[i], emb))
+						continue;
+					float sim = -1.0f;
+					m_imageCopyMutex.Enter();
+					sim = m_faceIdentity.MatchEmbedding(emb);
+					m_imageCopyMutex.Leave();
+
+					detected[i].identityScore = sim;
+					if (sim < thresh) continue;
+
+					float bonus = isNearLocked(detected[i].box) ? 0.05f : 0.0f;
+					if (sim + bonus > bestScore) {
+						bestScore = sim + bonus;
+						chosenIdx = (int)i;
+					}
+				}
+
+				m_imageCopyMutex.Enter();
+				m_lastIdentityVerifyMs = CTimeUtil::GetMiliCount();
+				m_imageCopyMutex.Leave();
+
+				if (chosenIdx < 0) {
+					// Never jump onto someone else's face!
+					if (locked && nowMs >= lastConfirmMs && (nowMs - lastConfirmMs) >= 3000UL) {
+						m_imageCopyMutex.Enter();
+						m_faceLocked = false;
+						m_imageCopyMutex.Leave();
+					}
+					return;
+				}
+				hardAcquire = (!locked || !isNearLocked(detected[chosenIdx].box));
+			}
+			else {
+				chosenIdx = 0;
+				hardAcquire = false;
+			}
+		}
+		else {
+			// YuNet spatial continuity lock (no personal identity profile enabled)
+			if (hasLockedBox) {
+				float bestCost = 1e9f;
+				for (size_t i = 0; i < detected.size(); ++i) {
+					if (!isNearLocked(detected[i].box)) continue;
+					float ccx = detected[i].box.x + detected[i].box.width * 0.5f;
+					float ccy = detected[i].box.y + detected[i].box.height * 0.5f;
+					float normDist = (float)std::hypot(ccx - refCx, ccy - refCy) / maxDim;
+					float wRatio = (float)detected[i].box.width / lockedBox.width;
+					float hRatio = (float)detected[i].box.height / lockedBox.height;
+					float cost = normDist + 0.5f * (std::fabs(wRatio - 1.0f) + std::fabs(hRatio - 1.0f));
+					if (cost < bestCost) {
+						bestCost = cost;
+						chosenIdx = (int)i;
+					}
+				}
+				if (chosenIdx >= 0) {
+					hardAcquire = false;
+				}
+				else if (nowMs >= lastConfirmMs && (nowMs - lastConfirmMs) < 3000UL) {
+					return;
+				}
+			}
+
+			if (chosenIdx < 0) {
+				const float frameDiag = (float)std::hypot((float)colorImage.cols, (float)colorImage.rows);
+				float bestScore = -1.0f;
+				for (size_t i = 0; i < detected.size(); ++i) {
+					float ccx = detected[i].box.x + detected[i].box.width * 0.5f;
+					float ccy = detected[i].box.y + detected[i].box.height * 0.5f;
+					float normDist = (float)std::hypot(ccx - refCx, ccy - refCy) / (frameDiag > 1.0f ? frameDiag : 1.0f);
+					float area = (float)(detected[i].box.width * detected[i].box.height);
+					float score = area / (1.0f + 2.0f * normDist);
+					if (score > bestScore) {
+						bestScore = score;
+						chosenIdx = (int)i;
+					}
+				}
+				hardAcquire = true;
+			}
+		}
+
+		if (chosenIdx >= 0) {
+			const DetectedFace& chosen = detected[chosenIdx];
+			m_imageCopyMutex.Enter();
+			m_faceLocation = chosen.box;
+			m_faceLocationStatus = hardAcquire ? 1 : 2;
+			m_faceLocked = true;
+			m_lastFaceConfirmMs = CTimeUtil::GetMiliCount();
+			if (chosen.hasLandmarks) {
+				m_hasFaceLandmarks = true;
+				m_rightEye = chosen.rightEye;
+				m_leftEye = chosen.leftEye;
+				m_noseTip = chosen.noseTip;
+				m_rightMouth = chosen.rightMouth;
+				m_leftMouth = chosen.leftMouth;
+			}
+			m_imageCopyMutex.Leave();
+
+			m_waitTime.Reset();
+			m_trackAreaTimeout.Reset();
+		}
+		return;
+	}
+
+	//
+	// Fallback path: Haar Cascade (when YuNet ONNX model is not present)
+	//
+	if (m_faceCascade.empty()) return;
+	cv::Mat image;
+	if (colorImage.channels() == 3)
+		cv::cvtColor(colorImage, image, cv::COLOR_BGR2GRAY);
+	else
+		image = colorImage;
+
 	std::vector<Rect> faces;
 
 	// Helper lambdas for safe clamping inside ComputeFaceTrackArea
@@ -397,18 +784,42 @@ void CVisionPipeline::NewTracker(cv::Mat &image, float &xVel, float &yVel)
 	trackArea = ClampRect2fToImage(trackArea, image.cols, image.rows);
 
 	if (updateFeatures) {
-		// Rigid upper-central zone (nose bridge / inner eyes; avoids blinking & mouth motion)
-		cv::Rect2f featuresArea(
-			trackArea.x + trackArea.width * 0.275f,
-			trackArea.y + trackArea.height * 0.22f,
-			trackArea.width * 0.45f,
-			trackArea.height * 0.40f);
+		cv::Rect2f featuresArea;
+		bool usedLandmarks = false;
+
+		if (m_hasFaceLandmarks) {
+			float eyeMinX = (std::min)(m_rightEye.x, m_leftEye.x);
+			float eyeMaxX = (std::max)(m_rightEye.x, m_leftEye.x);
+			float eyeSpan = (std::max)(12.0f, eyeMaxX - eyeMinX);
+			float eyeY = 0.5f * (m_rightEye.y + m_leftEye.y);
+			float mouthTopY = (std::min)(m_leftMouth.y, m_rightMouth.y);
+
+			float x1 = eyeMinX - 0.15f * eyeSpan;
+			float x2 = eyeMaxX + 0.15f * eyeSpan;
+			float y1 = eyeY - 0.10f * eyeSpan;
+			float y2 = (std::min)(m_noseTip.y + 0.25f * eyeSpan, mouthTopY - 4.0f);
+
+			if ((x2 - x1) >= 12.0f && (y2 - y1) >= 12.0f) {
+				featuresArea = cv::Rect2f(x1, y1, x2 - x1, y2 - y1);
+				usedLandmarks = true;
+			}
+		}
+
+		if (!usedLandmarks) {
+			// Rigid upper-central zone (nose bridge / inner eyes; avoids blinking & mouth motion)
+			featuresArea = cv::Rect2f(
+				trackArea.x + trackArea.width * 0.275f,
+				trackArea.y + trackArea.height * 0.22f,
+				trackArea.width * 0.45f,
+				trackArea.height * 0.40f);
+		}
+
 		cv::Rect fRect = ClampRectToImage(featuresArea, image.cols, image.rows);
 
 		if (fRect.width >= 8 && fRect.height >= 8) {
 			cv::Mat featImg = m_imgPrev(fRect);
 			const double qualityLevel = 0.005;
-			const double minDistance = 3.0;
+			const double minDistance = (std::max)(6.0, (double)fRect.width * 0.12);
 
 			m_corners.clear();
 			goodFeaturesToTrack(featImg, m_corners, NUM_CORNERS, qualityLevel, minDistance);
@@ -540,12 +951,19 @@ void CVisionPipeline::NewTracker(cv::Mat &image, float &xVel, float &yVel)
 		m_lowCornersFrames = 0;
 	}
 
-	// Update tracking area location
+	// Update tracking area location and shift landmarks
 	if (m_trackFace) {
 		trackArea.x -= dx;
 		trackArea.y -= dy;
 		trackArea = ClampRect2fToImage(trackArea, image.cols, image.rows);
 		m_lockedFaceBox = trackArea;
+		if (m_hasFaceLandmarks) {
+			m_rightEye.x -= dx; m_rightEye.y -= dy;
+			m_leftEye.x -= dx; m_leftEye.y -= dy;
+			m_noseTip.x -= dx; m_noseTip.y -= dy;
+			m_rightMouth.x -= dx; m_rightMouth.y -= dy;
+			m_leftMouth.x -= dx; m_leftMouth.y -= dy;
+		}
 	}
 
 	// Update visible tracking area
@@ -554,8 +972,11 @@ void CVisionPipeline::NewTracker(cv::Mat &image, float &xVel, float &yVel)
 		cvRound(trackArea.x + trackArea.width / 2.0f),
 		cvRound(trackArea.y + trackArea.height / 2.0f));
 
-	// Draw inlier corners
+	// Draw inlier corners (and subtle nose-tip anchor when YuNet landmarks are active)
 	DrawCorners(image, m_corners, cv::Scalar(0, 255, 0));
+	if (m_hasFaceLandmarks) {
+		cv::circle(image, m_noseTip, 2, cv::Scalar(255, 220, 0), -1);
+	}
 }
 
 bool CVisionPipeline::ProcessImage (cv::Mat& image, float& xVel, float& yVel)
@@ -573,13 +994,16 @@ bool CVisionPipeline::ProcessImage (cv::Mat& image, float& xVel, float& yVel)
 
 		NewTracker(image, xVel, yVel);
 
-		// Store current image as previous
+		// Store current image as previous (gray + BGR color copy for YuNet/SFace)
 		cv::swap(m_imgPrev, m_imgCurr);
+		image.copyTo(m_imgColorPrev);
 		m_imageCopyMutex.Leave();
 
-		// Notifies face detection thread when needed
-		if (m_trackFace) {
-			m_trackArea.SetDegradation(255 - m_trackAreaTimeout.PercentagePassed() * 255 / 100);
+		// Notifies face detection / enrollment thread when needed
+		if (m_trackFace || m_enrollActive) {
+			if (m_trackFace) {
+				m_trackArea.SetDegradation(255 - m_trackAreaTimeout.PercentagePassed() * 255 / 100);
+			}
 			m_condition.Signal();
 		}
 
@@ -670,6 +1094,7 @@ void CVisionPipeline::SetThreadPeriod (int value)
 void CVisionPipeline::InitDefaults()
 {
 	m_trackFace= true;
+	m_onlyMyFace= false;
 	m_enableWhenFaceDetected= false;
 	m_waitTime.SetWaitTimeMs(DEFAULT_FACE_DETECTION_TIMEOUT);
 	SetThreadPeriod(CPU_NORMAL);
@@ -685,6 +1110,7 @@ void CVisionPipeline::WriteProfileData(wxConfigBase* pConfObj)
 	pConfObj->SetPath (_T("motionTracker"));	
 
 	pConfObj->Write(_T("trackFace"), m_trackFace);
+	pConfObj->Write(_T("onlyMyFace"), m_onlyMyFace);
 	pConfObj->Write(_T("enableWhenFaceDetected"), m_enableWhenFaceDetected);
 	pConfObj->Write(_T("locateFaceTimeout"), (int) m_waitTime.GetWaitTimeMs());
 	pConfObj->Write(_T("threadPeriod"), (int) m_threadPeriod);
@@ -716,6 +1142,7 @@ void CVisionPipeline::ReadProfileData(wxConfigBase* pConfObj)
 
 	pConfObj->SetPath (_T("motionTracker"));
 	pConfObj->Read(_T("trackFace"), &m_trackFace);
+	pConfObj->Read(_T("onlyMyFace"), &m_onlyMyFace);
 	pConfObj->Read(_T("enableWhenFaceDetected"), &m_enableWhenFaceDetected);
 	pConfObj->Read(_T("locateFaceTimeout"), &locateFaceTimeout);
 	pConfObj->Read (_T("trackAreaWidth"), &width);

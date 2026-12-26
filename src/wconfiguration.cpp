@@ -47,6 +47,7 @@
 #include "dwellclick.h"
 #include "gestureclick.h"
 #include "macromanager.h"
+#include "wfaceenrolldialog.h"
 
 ////@begin XPM images
 #include "resources/eviacam_mini.xpm"
@@ -133,6 +134,9 @@ BEGIN_EVENT_TABLE( WConfiguration, wxDialog )
     EVT_TEXT( ID_TEXTCTRL_ONSCREENKEYBOARDCOMMAND, WConfiguration::OnTextctrlOnscreenkeyboardcommandTextUpdated )
     EVT_BUTTON( ID_BUTTON_ONSCREENKEYBOARDCOMMAND, WConfiguration::OnButtonOnscreenkeyboardcommandClick )
     EVT_CHECKBOX( ID_CHECKBOX_AUTO_LOCATE_FACE, WConfiguration::OnCheckboxAutoLocateFaceClick )
+    EVT_CHECKBOX( ID_CHECKBOX_ONLY_MY_FACE, WConfiguration::OnCheckboxOnlyMyFaceClick )
+    EVT_BUTTON( ID_BUTTON_ENROLL_FACE, WConfiguration::OnButtonEnrollFaceClick )
+    EVT_BUTTON( ID_BUTTON_CLEAR_FACE, WConfiguration::OnButtonClearFaceClick )
     EVT_CHOICE( ID_CHOICE4, WConfiguration::OnChoCpuUsageSelected )
     EVT_CHECKBOX( ID_CHECKBOX_ENABLE_WHEN_FACE_DETECTED, WConfiguration::OnCheckboxEnableWhenFaceDetectedClick )
     EVT_SPINCTRL( ID_SPINCTRL2, WConfiguration::OnSpinLocateFaceTimeoutUpdated )
@@ -296,6 +300,10 @@ void WConfiguration::Init()
     m_btntOnScreenKeyboardCommand = NULL;
     m_sizerFaceLocalization = NULL;
     m_chkAutoLocateFace = NULL;
+    m_chkOnlyMyFace = NULL;
+    m_btnEnrollFace = NULL;
+    m_btnClearFace = NULL;
+    m_staticFaceProfileStatus = NULL;
     m_staticCpuUsage = NULL;
     m_choCpuUsage = NULL;
     m_chkEnableWhenFaceDetected = NULL;
@@ -789,6 +797,22 @@ void WConfiguration::CreateControls()
     itemFlexGridSizer95->AddGrowableCol(0);
     itemFlexGridSizer95->AddGrowableCol(1);
 
+    wxBoxSizer* faceIdSizer = new wxBoxSizer(wxHORIZONTAL);
+    itemStaticBoxSizer94->Add(faceIdSizer, 0, wxGROW|wxALL, 2);
+
+    m_chkOnlyMyFace = new wxCheckBox( itemStaticBoxSizer94->GetStaticBox(), ID_CHECKBOX_ONLY_MY_FACE, _("Recognize only my face"), wxDefaultPosition, wxDefaultSize, 0 );
+    m_chkOnlyMyFace->SetValue(false);
+    faceIdSizer->Add(m_chkOnlyMyFace, 0, wxALIGN_CENTER_VERTICAL|wxALL, 5);
+
+    m_btnEnrollFace = new wxButton( itemStaticBoxSizer94->GetStaticBox(), ID_BUTTON_ENROLL_FACE, _("Train my face..."), wxDefaultPosition, wxDefaultSize, 0 );
+    faceIdSizer->Add(m_btnEnrollFace, 0, wxALIGN_CENTER_VERTICAL|wxALL, 5);
+
+    m_btnClearFace = new wxButton( itemStaticBoxSizer94->GetStaticBox(), ID_BUTTON_CLEAR_FACE, _("Clear"), wxDefaultPosition, wxDefaultSize, 0 );
+    faceIdSizer->Add(m_btnClearFace, 0, wxALIGN_CENTER_VERTICAL|wxALL, 5);
+
+    m_staticFaceProfileStatus = new wxStaticText( itemStaticBoxSizer94->GetStaticBox(), wxID_STATIC, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
+    itemStaticBoxSizer94->Add(m_staticFaceProfileStatus, 0, wxLEFT|wxRIGHT|wxBOTTOM, 6);
+
     wxStaticBox* itemStaticBoxSizer105Static = new wxStaticBox(itemPanel85, wxID_ANY, _("Mouse actions"));
     wxStaticBoxSizer* itemStaticBoxSizer105 = new wxStaticBoxSizer(itemStaticBoxSizer105Static, wxVERTICAL);
     itemBoxSizer86->Add(itemStaticBoxSizer105, 0, wxGROW|wxALL, 5);
@@ -1072,6 +1096,7 @@ void WConfiguration::InitializeData ()
 	m_spinLocateFaceTimeout->Enable(m_chkAutoLocateFace->GetValue() && m_chkEnableWhenFaceDetected->GetValue());
 	m_choCpuUsage->Select(wxGetApp().GetController().GetVisionPipeline().GetCpuUsage());
 	m_choCpuUsage->Enable(m_chkAutoLocateFace->GetValue());
+	UpdateFaceIdentityUI();
 	m_txtOnScreenKeyboardCommand->SetValue(
 		wxGetApp().GetController().GetOnScreenKeyboardCommand());
 	m_spinSendActionWait->SetValue(wxGetApp().GetController().GetPointerAction().GetSendActionWait());
@@ -1469,8 +1494,79 @@ void WConfiguration::OnCheckboxAutoLocateFaceClick( wxCommandEvent& event )
 	m_staticLocateFaceTimeout2->Enable(m_chkAutoLocateFace->GetValue());
 	m_choCpuUsage->Enable(m_chkAutoLocateFace->GetValue());
 	m_staticCpuUsage->Enable(m_chkAutoLocateFace->GetValue());
+	UpdateFaceIdentityUI();
 	event.Skip(false);
 	Changed ();
+}
+
+void WConfiguration::UpdateFaceIdentityUI()
+{
+	if (!m_chkOnlyMyFace || !m_btnEnrollFace || !m_btnClearFace || !m_staticFaceProfileStatus)
+		return;
+
+	CVisionPipeline& vp = wxGetApp().GetController().GetVisionPipeline();
+	const bool trackFace = m_chkAutoLocateFace->GetValue();
+	const bool available = vp.IsFaceIdentityAvailable();
+	const bool hasProfile = vp.HasEnrolledFaceProfile();
+	const size_t sampleCount = vp.GetEnrolledFaceCount();
+
+	m_chkOnlyMyFace->SetValue(vp.GetOnlyMyFace() && hasProfile);
+	m_chkOnlyMyFace->Enable(trackFace && available);
+	m_btnEnrollFace->Enable(trackFace && available);
+	m_btnClearFace->Enable(available && hasProfile);
+
+	if (!available) {
+		m_staticFaceProfileStatus->SetLabel(_("AI face models not available (using Haar fallback)."));
+	}
+	else if (hasProfile) {
+		m_staticFaceProfileStatus->SetLabel(wxString::Format(_("Face profile trained (%lu samples)"), (unsigned long)sampleCount));
+	}
+	else {
+		m_staticFaceProfileStatus->SetLabel(_("No face enrolled yet."));
+	}
+}
+
+void WConfiguration::OnCheckboxOnlyMyFaceClick( wxCommandEvent& event )
+{
+	CVisionPipeline& vp = wxGetApp().GetController().GetVisionPipeline();
+	const bool wantOn = m_chkOnlyMyFace->GetValue();
+
+	if (wantOn && !vp.HasEnrolledFaceProfile()) {
+		WFaceEnrollDialog dlg(this);
+		if (dlg.ShowModal() == wxID_OK) {
+			vp.SetOnlyMyFace(true);
+		}
+		else {
+			m_chkOnlyMyFace->SetValue(false);
+			vp.SetOnlyMyFace(false);
+		}
+	}
+	else {
+		vp.SetOnlyMyFace(wantOn);
+	}
+
+	UpdateFaceIdentityUI();
+	Changed();
+	event.Skip(false);
+}
+
+void WConfiguration::OnButtonEnrollFaceClick( wxCommandEvent& event )
+{
+	WFaceEnrollDialog dlg(this);
+	if (dlg.ShowModal() == wxID_OK) {
+		wxGetApp().GetController().GetVisionPipeline().SetOnlyMyFace(true);
+		Changed();
+	}
+	UpdateFaceIdentityUI();
+	event.Skip(false);
+}
+
+void WConfiguration::OnButtonClearFaceClick( wxCommandEvent& event )
+{
+	wxGetApp().GetController().GetVisionPipeline().ClearEnrolledFaceProfile();
+	UpdateFaceIdentityUI();
+	Changed();
+	event.Skip(false);
 }
 
 

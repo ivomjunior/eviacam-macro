@@ -22,6 +22,7 @@
 #include "configbase.h"
 #include "visiblenormroi.h"
 #include "waittime.h"
+#include "faceidentity.h"
 #include "opencv2/objdetect/objdetect.hpp"
 
 #include <wx/thread.h>
@@ -63,7 +64,18 @@ public:
 	int GetCpuUsage ();
 	void SetCpuUsage (int value);
 
-	bool IsTrackFaceAllowed () { return (!m_faceCascade.empty()); }	
+	bool IsTrackFaceAllowed () { return (!m_faceCascade.empty() || m_faceIdentity.HasDetector()); }
+
+	bool IsFaceIdentityAvailable () const { return m_faceIdentity.HasDetector() && m_faceIdentity.HasRecognizer(); }
+	bool IsYuNetActive () const { return m_faceIdentity.HasDetector(); }
+	bool GetOnlyMyFace () const { return m_onlyMyFace; }
+	void SetOnlyMyFace (bool state);
+	size_t GetEnrolledFaceCount () const;
+	bool HasEnrolledFaceProfile () const;
+	void ClearEnrolledFaceProfile ();
+	bool StartFaceEnrollment (int targetSamples = 20);
+	void CancelFaceEnrollment ();
+	void GetFaceEnrollmentProgress (bool& active, int& captured, int& target, bool& completed, bool& faceVisible) const;
 
 	CVisibleNormROI* GetTrackAreaControl () { return &m_trackArea; }
 
@@ -84,29 +96,51 @@ private:
 		
 	cv::Mat m_imgThread;
 	cv::Mat m_imgPrev, m_imgCurr;
-	
+	cv::Mat m_imgColorPrev;
+
 	cv::CascadeClassifier m_faceCascade;
+	CFaceIdentity m_faceIdentity;
 	int m_threadPeriod;
-	
-	wxCriticalSection m_imageCopyMutex;
+
+	mutable wxCriticalSection m_imageCopyMutex;
 	wxMutex m_mutex;
 	wxCondition m_condition;
 
-	// Face location detection
+	// Face location detection & identity lock
 	cv::Rect m_faceLocation;
 	int m_faceLocationStatus; // 0 -> none, 1 -> hard lock/re-acquire, 2 -> gentle drift correction
 	bool m_faceLocked;
 	cv::Rect2f m_lockedFaceBox;
 	unsigned long m_lastFaceConfirmMs;
 	int m_lowCornersFrames;
+	bool m_onlyMyFace;
+	unsigned long m_lastIdentityVerifyMs;
 
-	enum { NUM_CORNERS = 35, MIN_CORNERS = 15 };
+	// Facial landmarks from YuNet (nose-bridge anchor)
+	bool m_hasFaceLandmarks;
+	cv::Point2f m_rightEye;
+	cv::Point2f m_leftEye;
+	cv::Point2f m_noseTip;
+	cv::Point2f m_rightMouth;
+	cv::Point2f m_leftMouth;
+
+	// Face enrollment state (protected by m_imageCopyMutex)
+	bool m_enrollActive;
+	bool m_enrollCompleted;
+	bool m_enrollFaceVisible;
+	int m_enrollTarget;
+	std::vector<cv::Mat> m_enrollSamples;
+	unsigned long m_lastEnrollSampleMs;
+
+	enum { NUM_CORNERS = 28, MIN_CORNERS = 12 };
     std::vector<cv::Point2f> m_corners;
-	
+
 	int PreprocessImage ();
-	void ComputeFaceTrackArea (const cv::Mat& image);
+	void ComputeFaceTrackArea (const cv::Mat& colorImage);
+	void ProcessFaceEnrollmentFrame (const cv::Mat& colorImage);
 	void SetThreadPeriod (int value);
 	void NewTracker(cv::Mat &image, float &xVel, float &yVel);
+	wxString GetFaceProfilePath() const;
 };
 
 #endif
