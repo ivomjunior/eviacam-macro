@@ -88,6 +88,8 @@ class wxScrolledWindow;
 #define ID_SPINCTRL_DWELL_AREA 10004
 #define ID_CHECKBOX_ALLOW_CONSECUTIVE 10032
 #define ID_CHECKBOX_BEEP_ON_CLICK 10033
+#define ID_STATIC_BEEP_VOLUME 10148
+#define ID_SPINCTRL_BEEP_VOLUME 10149
 #define ID_CHECKBOX_ALLOW_VISUAL_ALERTS 10089
 #define ID_STATICBOX_CLICK_WIN 10007
 #define ID_CHECKBOX_SHOW_CLICKWIN 10037
@@ -111,6 +113,7 @@ class wxScrolledWindow;
 #define ID_CHECKBOX_ENABLE_EXPRESSIONS 10144
 #define ID_SCROLLED_EXPRESSIONS 10145
 #define ID_BUTTON_ADD_EXPR 10146
+#define ID_BUTTON_TRAIN_EXPR 10150
 #define ID_EXPR_LIVE_TIMER 10147
 #define ID_CHECKBOX_AUTOHIDE 10113
 #define ID_STATICBOX_GESTURE_CLICK 10008
@@ -235,6 +238,9 @@ private:
 
     /// wxEVT_COMMAND_CHECKBOX_CLICKED event handler for ID_CHECKBOX_BEEP_ON_CLICK
     void OnCheckboxBeepOnClickClick( wxCommandEvent& event );
+
+    /// wxEVT_COMMAND_SPINCTRL_UPDATED event handler for ID_SPINCTRL_BEEP_VOLUME
+    void OnSpinctrlBeepVolumeUpdated( wxSpinEvent& event );
 
 #if defined(__WXGTK__)
     /// wxEVT_COMMAND_CHECKBOX_CLICKED event handler for ID_CHECKBOX_ALLOW_VISUAL_ALERTS
@@ -379,6 +385,7 @@ private:
 
 	void OnCheckboxEnableExpressionsClick( wxCommandEvent& event );
 	void OnAddExprClick( wxCommandEvent& event );
+	void OnTrainExprClick( wxCommandEvent& event );
 	void OnExprTypeSelected( wxCommandEvent& event );
 	void OnExprKeyCountSelected( wxCommandEvent& event );
 	void OnExprKeyChoiceSelected( wxCommandEvent& event );
@@ -444,6 +451,9 @@ private:
     wxSpinCtrl* m_spinDwellArea;
     wxCheckBox* m_chkAllowConsecutiveClick;
     wxCheckBox* m_chkBeepOnClick;
+    wxStaticText* m_stBeepVolume;
+    wxSpinCtrl* m_spinBeepVolume;
+    wxStaticText* m_stBeepVolumePct;
 #if defined(__WXGTK__)
     wxCheckBox* m_chkAllowVisualAlerts;
 #endif
@@ -502,6 +512,7 @@ private:
     wxScrolledWindow* m_exprScroll;
     wxBoxSizer* m_exprSizer;
     wxButton* m_btnAddExpr;
+    wxButton* m_btnTrainExpr;
     wxTimer m_exprLiveTimer;
 #if defined(__WXGTK__)
     wxCheckBox* m_chkStartup;

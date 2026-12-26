@@ -114,6 +114,10 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 		ferPath = dataDir + _T("/facial_expression_recognition_mobilefacenet_2022july.onnx");
 	m_expressionManager.LoadModel(std::string(ferPath.mb_str(wxConvUTF8)));
 
+	// Load custom trained expressions (and remember path for future saves)
+	wxString customExprPath = GetCustomExpressionsPath();
+	m_expressionManager.LoadCustomExpressions(std::string(customExprPath.mb_str(wxConvUTF8)));
+
 	//
 	// Load face haarcascade (fallback if YuNet ONNX model is unavailable)
 	//
@@ -176,6 +180,12 @@ wxString CVisionPipeline::GetFaceProfilePath() const
 {
 	wxString userDir = wxStandardPaths::Get().GetUserDataDir();
 	return userDir + wxFileName::GetPathSeparator() + _T("face_profile.yml");
+}
+
+wxString CVisionPipeline::GetCustomExpressionsPath() const
+{
+	wxString userDir = wxStandardPaths::Get().GetUserDataDir();
+	return userDir + wxFileName::GetPathSeparator() + _T("custom_expressions.yml");
 }
 
 void CVisionPipeline::SetOnlyMyFace(bool state)
@@ -279,9 +289,10 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 		m_imageCopyMutex.Enter();
 		enrollActive = m_enrollActive;
 		m_imageCopyMutex.Leave();
+		bool exprTraining = m_expressionManager.IsCustomTrainingActive();
 
-		unsigned long period = enrollActive ? 250UL : (unsigned long)m_threadPeriod;
-		if (!enrollActive && m_expressionManager.GetEnabled() && period > 180UL) {
+		unsigned long period = (enrollActive || exprTraining) ? 180UL : (unsigned long)m_threadPeriod;
+		if (!enrollActive && !exprTraining && m_expressionManager.GetEnabled() && period > 180UL) {
 			period = 180UL;
 		}
 		unsigned long now = CTimeUtil::GetMiliCount();
@@ -296,9 +307,13 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 			m_imgColorPrev.copyTo(m_imgThread);
 			enrollActive = m_enrollActive;
 			m_imageCopyMutex.Leave();
+			exprTraining = m_expressionManager.IsCustomTrainingActive();
 
 			if (enrollActive) {
 				ProcessFaceEnrollmentFrame(m_imgThread);
+			}
+			else if (exprTraining) {
+				ProcessExpressionTrainingFrame(m_imgThread);
 			}
 			else {
 				ComputeFaceTrackArea(m_imgThread);
@@ -397,10 +412,60 @@ void CVisionPipeline::ProcessFaceEnrollmentFrame(const cv::Mat& colorImage)
 	}
 }
 
+void CVisionPipeline::ProcessExpressionTrainingFrame(const cv::Mat& colorImage)
+{
+	if (colorImage.empty() || colorImage.channels() != 3) return;
+	if (!m_faceIdentity.HasDetector()) {
+		m_expressionManager.CancelCustomTraining();
+		return;
+	}
+
+	std::vector<DetectedFace> detected;
+	m_faceIdentity.DetectFaces(colorImage, detected);
+
+	int bestIdx = -1;
+	float bestArea = 0.0f;
+	for (size_t i = 0; i < detected.size(); ++i) {
+		if (detected[i].detScore < 0.70f) continue;
+		float area = (float)(detected[i].box.width * detected[i].box.height);
+		if (area > bestArea) {
+			bestArea = area;
+			bestIdx = (int)i;
+		}
+	}
+
+	if (bestIdx < 0) {
+		m_expressionManager.NotifyNoFaceDuringTraining();
+		return;
+	}
+
+	m_expressionManager.ProcessTrainingFrame(colorImage, detected[bestIdx]);
+}
+
 void CVisionPipeline::ComputeFaceTrackArea (const cv::Mat& colorImage)
 {
-	if (!m_trackFace) return;
+	const bool exprEnabled = m_expressionManager.GetEnabled();
+	if (!m_trackFace && !exprEnabled) return;
 	if (colorImage.empty() || colorImage.cols < 20 || colorImage.rows < 20) return;
+
+	if (!m_trackFace && exprEnabled) {
+		if (!m_faceIdentity.HasDetector()) return;
+		std::vector<DetectedFace> detected;
+		m_faceIdentity.DetectFaces(colorImage, detected);
+		int bestIdx = -1;
+		float bestArea = 0.0f;
+		for (size_t i = 0; i < detected.size(); ++i) {
+			float area = (float)(detected[i].box.width * detected[i].box.height);
+			if (area > bestArea) {
+				bestArea = area;
+				bestIdx = (int)i;
+			}
+		}
+		if (bestIdx >= 0) {
+			m_expressionManager.ProcessFace(colorImage, detected[bestIdx]);
+		}
+		return;
+	}
 
 	bool locked = false;
 	cv::Rect2f lockedBox;
@@ -1019,8 +1084,8 @@ bool CVisionPipeline::ProcessImage (cv::Mat& image, float& xVel, float& yVel)
 		image.copyTo(m_imgColorPrev);
 		m_imageCopyMutex.Leave();
 
-		// Notifies face detection / enrollment thread when needed
-		if (m_trackFace || m_enrollActive) {
+		// Notifies face detection / enrollment / expression thread when needed
+		if (m_trackFace || m_enrollActive || m_expressionManager.IsCustomTrainingActive() || m_expressionManager.GetEnabled()) {
 			if (m_trackFace) {
 				m_trackArea.SetDegradation(255 - m_trackAreaTimeout.PercentagePassed() * 255 / 100);
 			}

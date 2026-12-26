@@ -25,6 +25,8 @@
 #include "mousecontrol.h"
 #include "configbase.h"
 #include <math.h>
+#include <wx/thread.h>
+#include <vector>
 
 class wxSound;
 class wxWindow;
@@ -91,6 +93,10 @@ public:
 
 	bool GetBeepOnClick() const { return m_beepOnClick; }
 	void SetBeepOnClick(bool value) { m_beepOnClick = value; }
+
+	unsigned int GetBeepVolume() const { return m_beepVolume; }
+	void SetBeepVolume(unsigned int value);
+	void PlayBeepPreview();
 	
 	// Common for dwell and gesture click
 	bool GetVisualAlerts() const;
@@ -181,12 +187,17 @@ public:
 
 private:
 	float GetSpeedFactor(unsigned int speed) const;
+	void RebuildBeepSounds();
 	
 	bool m_enabled;
 	unsigned int m_xSpeed, m_ySpeed;
 	unsigned int m_acceleration;
 	EClickMode m_clickMode;
 	bool m_beepOnClick;
+	unsigned int m_beepVolume;
+	std::vector<unsigned char> m_clickWavRaw;
+	std::vector<unsigned char> m_leftUpWavRaw;
+	wxCriticalSection m_soundCs;
 	wxSound* m_pClickSound;
 	wxSound* m_pLeftUpClickSound;
 	CMouseControl* m_pMouseControl;

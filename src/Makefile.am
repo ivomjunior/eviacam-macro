@@ -28,6 +28,7 @@ noinst_HEADERS = wgetkey.h \
 	faceidentity.h \
 	wfaceenrolldialog.h \
 	expressionmanager.h \
+	wexprtraindialog.h \
 	wmotiontraindialog.h \
 	dwellclick.h \
 	gestureclick.h \
@@ -155,6 +156,7 @@ eviacam_SOURCES = wgetkey.cpp \
 	faceidentity.cpp \
 	wfaceenrolldialog.cpp \
 	expressionmanager.cpp \
+	wexprtraindialog.cpp \
 	wmotiontraindialog.cpp \
 	dwellclick.cpp \
 	gestureclick.cpp \

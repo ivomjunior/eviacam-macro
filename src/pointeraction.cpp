@@ -27,13 +27,115 @@
 #include <wx/stdpaths.h>
 #include <wx/sound.h>
 #include <wx/msgdlg.h>
+#include <fstream>
+#include <cmath>
+#include <cstdint>
+
+namespace {
+
+bool LoadRawFileBytes(const wxString& path, std::vector<unsigned char>& out)
+{
+	out.clear();
+	std::ifstream ifs(path.mb_str(wxConvFile), std::ios::binary | std::ios::ate);
+	if (!ifs.is_open()) return false;
+	std::streamsize sz = ifs.tellg();
+	if (sz <= 0) return false;
+	out.resize((size_t)sz);
+	ifs.seekg(0, std::ios::beg);
+	return (bool)ifs.read(reinterpret_cast<char*>(out.data()), sz);
+}
+
+uint16_t ReadLE16(const unsigned char* p)
+{
+	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+uint32_t ReadLE32(const unsigned char* p)
+{
+	return (uint32_t)p[0]
+		| ((uint32_t)p[1] << 8)
+		| ((uint32_t)p[2] << 16)
+		| ((uint32_t)p[3] << 24);
+}
+
+void WriteLE16(unsigned char* p, uint16_t v)
+{
+	p[0] = (unsigned char)(v & 0xFF);
+	p[1] = (unsigned char)((v >> 8) & 0xFF);
+}
+
+wxSound* CreateScaledWavSound(const std::vector<unsigned char>& rawWav, unsigned int volumePct)
+{
+	if (rawWav.size() < 44 || volumePct == 0) return NULL;
+	if (volumePct > 100) volumePct = 100;
+
+	std::vector<unsigned char> buf = rawWav;
+	if (buf[0] != 'R' || buf[1] != 'I' || buf[2] != 'F' || buf[3] != 'F' ||
+		buf[8] != 'W' || buf[9] != 'A' || buf[10] != 'V' || buf[11] != 'E') {
+		return NULL;
+	}
+
+	uint16_t audioFormat = 0;
+	uint16_t bitsPerSample = 0;
+	const float gain = (float)volumePct / 100.0f;
+
+	size_t pos = 12;
+	while (pos + 8 <= buf.size()) {
+		const unsigned char* id = buf.data() + pos;
+		uint32_t chunkSize = ReadLE32(buf.data() + pos + 4);
+		size_t dataStart = pos + 8;
+		if (dataStart + chunkSize > buf.size()) break;
+
+		if (id[0] == 'f' && id[1] == 'm' && id[2] == 't' && id[3] == ' ' && chunkSize >= 16) {
+			audioFormat = ReadLE16(buf.data() + dataStart);
+			bitsPerSample = ReadLE16(buf.data() + dataStart + 14);
+		}
+		else if (id[0] == 'd' && id[1] == 'a' && id[2] == 't' && id[3] == 'a') {
+			if (audioFormat == 1 && volumePct < 100) {
+				if (bitsPerSample == 16) {
+					for (size_t i = dataStart; i + 2 <= dataStart + chunkSize; i += 2) {
+						int16_t sample = (int16_t)ReadLE16(buf.data() + i);
+						long scaled = std::lround((float)sample * gain);
+						if (scaled < -32768L) scaled = -32768L;
+						if (scaled > 32767L) scaled = 32767L;
+						WriteLE16(buf.data() + i, (uint16_t)(int16_t)scaled);
+					}
+				}
+				else if (bitsPerSample == 8) {
+					for (size_t i = dataStart; i < dataStart + chunkSize; ++i) {
+						long scaled = std::lround(((int)buf[i] - 128) * gain) + 128L;
+						if (scaled < 0L) scaled = 0L;
+						if (scaled > 255L) scaled = 255L;
+						buf[i] = (unsigned char)scaled;
+					}
+				}
+			}
+		}
+
+		size_t advance = ((size_t)chunkSize + 1U) & ~((size_t)1U);
+		if (dataStart + advance <= pos) break;
+		pos = dataStart + advance;
+	}
+
+	wxSound* snd = new wxSound();
+	if (!snd->Create(buf.size(), buf.data())) {
+		delete snd;
+		return NULL;
+	}
+	return snd;
+}
+
+} // anonymous namespace
 
 
 CPointerAction::CPointerAction() 
 : m_enabled(false)
+, m_beepVolume(25)
+, m_pClickSound(NULL)
+, m_pLeftUpClickSound(NULL)
 {
-	m_pClickSound= new wxSound (eviacam::GetDataDir() + _T("/click.wav"));
-	m_pLeftUpClickSound= new wxSound (eviacam::GetDataDir() + _T("/click2.wav"));
+	LoadRawFileBytes(eviacam::GetDataDir() + _T("/click.wav"), m_clickWavRaw);
+	LoadRawFileBytes(eviacam::GetDataDir() + _T("/click2.wav"), m_leftUpWavRaw);
 
 #if defined(__WXGTK__)
 	m_pMouseControl= new CMouseControl ((void *) wxGetDisplay());
@@ -54,10 +156,46 @@ CPointerAction::~CPointerAction ()
 	m_pDwellClick= NULL;
 	delete m_pMouseControl;
 	m_pMouseControl= NULL;
-	delete m_pClickSound;
-	m_pClickSound= NULL;
-	delete m_pLeftUpClickSound;
-	m_pLeftUpClickSound= NULL;
+	{
+		wxCriticalSectionLocker lock(m_soundCs);
+		delete m_pClickSound;
+		m_pClickSound= NULL;
+		delete m_pLeftUpClickSound;
+		m_pLeftUpClickSound= NULL;
+	}
+}
+
+void CPointerAction::RebuildBeepSounds()
+{
+	wxSound* newClick = CreateScaledWavSound(m_clickWavRaw, m_beepVolume);
+	wxSound* newLeftUp = CreateScaledWavSound(m_leftUpWavRaw, m_beepVolume);
+
+	wxSound* oldClick = NULL;
+	wxSound* oldLeftUp = NULL;
+	{
+		wxCriticalSectionLocker lock(m_soundCs);
+		oldClick = m_pClickSound;
+		oldLeftUp = m_pLeftUpClickSound;
+		m_pClickSound = newClick;
+		m_pLeftUpClickSound = newLeftUp;
+	}
+	delete oldClick;
+	delete oldLeftUp;
+}
+
+void CPointerAction::SetBeepVolume(unsigned int value)
+{
+	if (value > 100) value = 100;
+	m_beepVolume = value;
+	RebuildBeepSounds();
+}
+
+void CPointerAction::PlayBeepPreview()
+{
+	wxCriticalSectionLocker lock(m_soundCs);
+	if (m_beepOnClick && m_beepVolume > 0 && m_pClickSound) {
+		m_pClickSound->Play(wxSOUND_ASYNC);
+	}
 }
 
 // Configuration methods
@@ -69,6 +207,7 @@ void CPointerAction::InitDefaults()
 	SetAcceleration (2);
 	SetClickMode (CPointerAction::DWELL);
 	SetBeepOnClick (true);
+	SetBeepVolume (25);
 	SetSmoothness (2);
 	SetEasyStopValue (1); 
 	SetWrapPointer(false);
@@ -100,6 +239,7 @@ void CPointerAction::WriteProfileData(wxConfigBase* pConfObj)
 	pConfObj->Write(_T("enabledWrapPointer"), (bool) GetWrapPointer());
 	pConfObj->Write(_T("clickMode"), (int) GetClickMode());
 	pConfObj->Write(_T("beepOnClick"), (bool) GetBeepOnClick());
+	pConfObj->Write(_T("beepVolume"), (int) GetBeepVolume());
 	pConfObj->Write(_T("sendActionWait"), (int) GetSendActionWait());
 
 	float gl = 1.0f, gr = 1.0f, gu = 1.0f, gd = 1.0f, cxy = 0.0f, cyx = 0.0f;
@@ -137,7 +277,9 @@ void CPointerAction::ReadProfileData(wxConfigBase* pConfObj)
 	if (pConfObj->Read(_T("rightWorkspace"), &val)) SetRightWorkspace(val);
 	if (pConfObj->Read(_T("bottomWorkspace"), &val)) SetBottomWorkspace(val);
 	if (pConfObj->Read(_T("clickMode"), &val)) SetClickMode((CPointerAction::EClickMode) val);
-	pConfObj->Read(_T("beepOnClick"), &m_beepOnClick);	
+	pConfObj->Read(_T("beepOnClick"), &m_beepOnClick);
+	if (pConfObj->Read(_T("beepVolume"), &val)) SetBeepVolume((unsigned int)(val < 0 ? 0 : val));
+	else SetBeepVolume(25);
 	if (pConfObj->Read(_T("sendActionWait"), &val)) SetSendActionWait(val);
 
 	bool trainedEnabled = false;
@@ -255,11 +397,14 @@ void CPointerAction::ProcessMotion (float dxSensor, float dySensor)
 		assert (false);
 	}
 
-	if (cmd!= mousecmd::CMD_NO_CLICK && m_beepOnClick) {
-		if (cmd== mousecmd::CMD_LEFT_DOWN || cmd== mousecmd::CMD_RIGHT_DOWN)
-			m_pLeftUpClickSound->Play (wxSOUND_ASYNC);
-		else
-			m_pClickSound->Play (wxSOUND_ASYNC);
+	if (cmd!= mousecmd::CMD_NO_CLICK && m_beepOnClick && m_beepVolume > 0) {
+		wxCriticalSectionLocker lock(m_soundCs);
+		if (cmd== mousecmd::CMD_LEFT_DOWN || cmd== mousecmd::CMD_RIGHT_DOWN) {
+			if (m_pLeftUpClickSound) m_pLeftUpClickSound->Play (wxSOUND_ASYNC);
+		}
+		else {
+			if (m_pClickSound) m_pClickSound->Play (wxSOUND_ASYNC);
+		}
 	}
 }
 

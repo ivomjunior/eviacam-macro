@@ -49,6 +49,7 @@
 #include "macromanager.h"
 #include "wfaceenrolldialog.h"
 #include "wmotiontraindialog.h"
+#include "wexprtraindialog.h"
 #include "expressionmanager.h"
 
 ////@begin XPM images
@@ -95,6 +96,7 @@ BEGIN_EVENT_TABLE( WConfiguration, wxDialog )
     EVT_SPINCTRL( ID_SPINCTRL_DWELL_AREA, WConfiguration::OnSpinctrlDwellAreaUpdated )
     EVT_CHECKBOX( ID_CHECKBOX_ALLOW_CONSECUTIVE, WConfiguration::OnCheckboxAllowConsecutiveClick )
     EVT_CHECKBOX( ID_CHECKBOX_BEEP_ON_CLICK, WConfiguration::OnCheckboxBeepOnClickClick )
+    EVT_SPINCTRL( ID_SPINCTRL_BEEP_VOLUME, WConfiguration::OnSpinctrlBeepVolumeUpdated )
 #if defined(__WXGTK__)
     EVT_CHECKBOX( ID_CHECKBOX_ALLOW_VISUAL_ALERTS, WConfiguration::OnCheckboxAllowVisualAlertsClick )
 #endif
@@ -110,6 +112,7 @@ BEGIN_EVENT_TABLE( WConfiguration, wxDialog )
     EVT_BUTTON( ID_BUTTON_RESET_MOTION, WConfiguration::OnButtonResetMotionClick )
     EVT_CHECKBOX( ID_CHECKBOX_ENABLE_EXPRESSIONS, WConfiguration::OnCheckboxEnableExpressionsClick )
     EVT_BUTTON( ID_BUTTON_ADD_EXPR, WConfiguration::OnAddExprClick )
+    EVT_BUTTON( ID_BUTTON_TRAIN_EXPR, WConfiguration::OnTrainExprClick )
     EVT_TIMER( ID_EXPR_LIVE_TIMER, WConfiguration::OnExprLiveTimer )
 
 #if defined(__WXGTK__)
@@ -255,6 +258,9 @@ void WConfiguration::Init()
     m_spinDwellArea = NULL;
     m_chkAllowConsecutiveClick = NULL;
     m_chkBeepOnClick = NULL;
+    m_stBeepVolume = NULL;
+    m_spinBeepVolume = NULL;
+    m_stBeepVolumePct = NULL;
 #if defined(__WXGTK__)
     m_chkAllowVisualAlerts = NULL;
 #endif
@@ -313,6 +319,7 @@ void WConfiguration::Init()
     m_exprScroll = NULL;
     m_exprSizer = NULL;
     m_btnAddExpr = NULL;
+    m_btnTrainExpr = NULL;
     m_exprLiveTimer.SetOwner(this, ID_EXPR_LIVE_TIMER);
 #if defined(__WXGTK__)
     m_chkStartup = NULL;
@@ -579,11 +586,25 @@ void WConfiguration::CreateControls()
         m_chkAllowConsecutiveClick->SetToolTip(_("Send multiple clicks\nwhen the pointer is stopped."));
     itemBoxSizer55->Add(m_chkAllowConsecutiveClick, 0, wxALIGN_LEFT|wxALL, 5);
 
+    wxBoxSizer* beepSizer = new wxBoxSizer(wxHORIZONTAL);
     m_chkBeepOnClick = new wxCheckBox( itemStaticBoxSizer47->GetStaticBox(), ID_CHECKBOX_BEEP_ON_CLICK, _("Beep on click"), wxDefaultPosition, wxDefaultSize, 0 );
     m_chkBeepOnClick->SetValue(false);
     if (WConfiguration::ShowToolTips())
         m_chkBeepOnClick->SetToolTip(_("Play sound when click generated."));
-    itemBoxSizer55->Add(m_chkBeepOnClick, 0, wxALIGN_LEFT|wxALL, 5);
+    beepSizer->Add(m_chkBeepOnClick, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 10);
+
+    m_stBeepVolume = new wxStaticText( itemStaticBoxSizer47->GetStaticBox(), ID_STATIC_BEEP_VOLUME, _("Volume:"), wxDefaultPosition, wxDefaultSize, 0 );
+    beepSizer->Add(m_stBeepVolume, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+
+    m_spinBeepVolume = new wxSpinCtrl( itemStaticBoxSizer47->GetStaticBox(), ID_SPINCTRL_BEEP_VOLUME, wxT("25"), wxDefaultPosition, wxSize(62, -1), wxSP_ARROW_KEYS, 0, 100, 25 );
+    if (WConfiguration::ShowToolTips())
+        m_spinBeepVolume->SetToolTip(_("Click beep volume (0 to 100%)."));
+    beepSizer->Add(m_spinBeepVolume, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 3);
+
+    m_stBeepVolumePct = new wxStaticText( itemStaticBoxSizer47->GetStaticBox(), wxID_STATIC, _T("%"), wxDefaultPosition, wxDefaultSize, 0 );
+    beepSizer->Add(m_stBeepVolumePct, 0, wxALIGN_CENTER_VERTICAL);
+
+    itemBoxSizer55->Add(beepSizer, 0, wxALIGN_LEFT|wxALL, 5);
 
 #if defined(__WXGTK__)
     m_chkAllowVisualAlerts = new wxCheckBox( itemStaticBoxSizer47->GetStaticBox(), ID_CHECKBOX_ALLOW_VISUAL_ALERTS, _("Allow visual alerts"), wxDefaultPosition, wxDefaultSize, 0 );
@@ -746,7 +767,7 @@ void WConfiguration::CreateControls()
     wxStaticBoxSizer* macrosBoxSizer = new wxStaticBoxSizer(macrosStaticBox, wxVERTICAL);
     macrosOuterSizer->Add(macrosBoxSizer, 1, wxGROW|wxALL, 5);
 
-    m_macrosScroll = new wxScrolledWindow( macrosBoxSizer->GetStaticBox(), ID_SCROLLED_MACROS, wxDefaultPosition, wxSize(-1, 240), wxVSCROLL|wxHSCROLL );
+    m_macrosScroll = new wxScrolledWindow( macrosBoxSizer->GetStaticBox(), ID_SCROLLED_MACROS, wxDefaultPosition, wxSize(565, 270), wxVSCROLL|wxHSCROLL );
     m_macrosScroll->SetScrollRate(5, 5);
     m_macrosSizer = new wxBoxSizer(wxVERTICAL);
     m_macrosScroll->SetSizer(m_macrosSizer);
@@ -771,14 +792,18 @@ void WConfiguration::CreateControls()
     m_staticExprLive = new wxStaticText( exprBoxSizer->GetStaticBox(), wxID_STATIC, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
     exprBoxSizer->Add(m_staticExprLive, 0, wxLEFT|wxRIGHT|wxBOTTOM, 6);
 
-    m_exprScroll = new wxScrolledWindow( exprBoxSizer->GetStaticBox(), ID_SCROLLED_EXPRESSIONS, wxDefaultPosition, wxSize(-1, 200), wxVSCROLL|wxHSCROLL );
+    m_exprScroll = new wxScrolledWindow( exprBoxSizer->GetStaticBox(), ID_SCROLLED_EXPRESSIONS, wxDefaultPosition, wxSize(565, 235), wxVSCROLL|wxHSCROLL );
     m_exprScroll->SetScrollRate(5, 5);
     m_exprSizer = new wxBoxSizer(wxVERTICAL);
     m_exprScroll->SetSizer(m_exprSizer);
     exprBoxSizer->Add(m_exprScroll, 1, wxGROW|wxALL, 5);
 
-    m_btnAddExpr = new wxButton( exprBoxSizer->GetStaticBox(), ID_BUTTON_ADD_EXPR, _("Add expression"), wxDefaultPosition, wxDefaultSize, 0 );
-    exprBoxSizer->Add(m_btnAddExpr, 0, wxALIGN_LEFT|wxALL, 5);
+    wxBoxSizer* exprBtnRow = new wxBoxSizer(wxHORIZONTAL);
+    m_btnAddExpr = new wxButton( exprBoxSizer->GetStaticBox(), ID_BUTTON_ADD_EXPR, _("Add action"), wxDefaultPosition, wxDefaultSize, 0 );
+    exprBtnRow->Add(m_btnAddExpr, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
+    m_btnTrainExpr = new wxButton( exprBoxSizer->GetStaticBox(), ID_BUTTON_TRAIN_EXPR, _("Train expression"), wxDefaultPosition, wxDefaultSize, 0 );
+    exprBtnRow->Add(m_btnTrainExpr, 0, wxALIGN_CENTER_VERTICAL);
+    exprBoxSizer->Add(exprBtnRow, 0, wxALIGN_LEFT|wxALL, 5);
 
     itemNotebook4->AddPage(m_panelExpressions, _("Expressions"));
 
@@ -1119,6 +1144,8 @@ void WConfiguration::InitializeData ()
 		wxGetApp().GetController().GetPointerAction().GetDwellClick().GetConsecutiveClicksAllowed());
 	m_chkBeepOnClick->SetValue (
 		wxGetApp().GetController().GetPointerAction().GetBeepOnClick());
+	m_spinBeepVolume->SetValue (
+		wxGetApp().GetController().GetPointerAction().GetBeepVolume());
 	m_spinDwellTime->SetValue (
 		wxGetApp().GetController().GetPointerAction().GetDwellTime());
 	m_spinDwellArea->SetValue (
@@ -1249,6 +1276,10 @@ void WConfiguration::EnableGUIGeneralClickOptions (bool enable)
 	m_spinDwellArea->Enable(enable);
 	m_chkAllowConsecutiveClick->Enable(enable);
 	m_chkBeepOnClick->Enable(enable);
+	bool beepVolEnable = enable && m_chkBeepOnClick->IsChecked();
+	if (m_stBeepVolume) m_stBeepVolume->Enable(beepVolEnable);
+	if (m_spinBeepVolume) m_spinBeepVolume->Enable(beepVolEnable);
+	if (m_stBeepVolumePct) m_stBeepVolumePct->Enable(beepVolEnable);
 	m_chkShowClickWin->Enable(enable);
 	m_choClickWindowDesign->Enable(enable);
 	m_choClickWindowBehaviour->Enable(enable);
@@ -1492,7 +1523,20 @@ void WConfiguration::OnCheckboxAllowConsecutiveClick( wxCommandEvent& event )
 
 void WConfiguration::OnCheckboxBeepOnClickClick( wxCommandEvent& event )
 {
-	wxGetApp().GetController().GetPointerAction().SetBeepOnClick (m_chkBeepOnClick->GetValue());
+	bool enabled = m_chkBeepOnClick->GetValue();
+	wxGetApp().GetController().GetPointerAction().SetBeepOnClick (enabled);
+	if (m_stBeepVolume) m_stBeepVolume->Enable(enabled);
+	if (m_spinBeepVolume) m_spinBeepVolume->Enable(enabled);
+	if (m_stBeepVolumePct) m_stBeepVolumePct->Enable(enabled);
+	event.Skip(false);
+	Changed ();
+}
+
+void WConfiguration::OnSpinctrlBeepVolumeUpdated( wxSpinEvent& event )
+{
+	CPointerAction& pa = wxGetApp().GetController().GetPointerAction();
+	pa.SetBeepVolume((unsigned int)m_spinBeepVolume->GetValue());
+	pa.PlayBeepPreview();
 	event.Skip(false);
 	Changed ();
 }
@@ -2380,7 +2424,7 @@ void WConfiguration::RebuildMacrosUI()
 		countChoices.Add(_("1 key"));
 		countChoices.Add(_("2 keys"));
 		countChoices.Add(_("3 keys"));
-		wxChoice* countChoice = new wxChoice(m_macrosScroll, baseId + 0, wxDefaultPosition, wxSize(78, -1), countChoices);
+		wxChoice* countChoice = new wxChoice(m_macrosScroll, baseId + 0, wxDefaultPosition, wxDefaultSize, countChoices);
 		countChoice->SetSelection((int)(keyCount - 1));
 		row1->Add(countChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
 		countChoice->Connect(baseId + 0, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnMacroKeyCountSelected), NULL, this);
@@ -2394,7 +2438,7 @@ void WConfiguration::RebuildMacrosUI()
 			int keyId = baseId + 1 + (int)(slot * 2);
 			int capId = baseId + 2 + (int)(slot * 2);
 
-			wxChoice* keyChoice = new wxChoice(m_macrosScroll, keyId, wxDefaultPosition, wxSize(82, -1));
+			wxChoice* keyChoice = new wxChoice(m_macrosScroll, keyId, wxDefaultPosition, wxDefaultSize);
 			PopulateMacroKeyChoice(keyChoice, macros[i].keys[slot]);
 			row1->Add(keyChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 2);
 			keyChoice->Connect(keyId, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnMacroKeyChoiceSelected), NULL, this);
@@ -2427,7 +2471,7 @@ void WConfiguration::RebuildMacrosUI()
 		modeChoices.Add(_("Hold (ON/OFF)"));
 		modeChoices.Add(_("Repeat (ON/OFF)"));
 		modeChoices.Add(_("Repeat N times"));
-		wxChoice* modeChoice = new wxChoice(m_macrosScroll, baseId + 7, wxDefaultPosition, wxSize(130, -1), modeChoices);
+		wxChoice* modeChoice = new wxChoice(m_macrosScroll, baseId + 7, wxDefaultPosition, wxDefaultSize, modeChoices);
 		modeChoice->SetSelection((int)macros[i].mode);
 		row2->Add(modeChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
 		modeChoice->Connect(baseId + 7, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnMacroModeChoiceSelected), NULL, this);
@@ -2681,6 +2725,7 @@ void WConfiguration::RebuildExpressionsUI()
 	m_exprSizer->Clear(false);
 
 	std::vector<ExpressionRule> rules = em.GetRulesCopy();
+	std::vector<wxString> customNames = em.GetCustomExpressionNames();
 	for (size_t i = 0; i < rules.size(); ++i) {
 		if (i > 0) {
 			wxStaticLine* sep = new wxStaticLine(m_exprScroll, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
@@ -2692,45 +2737,33 @@ void WConfiguration::RebuildExpressionsUI()
 		if (keyCount < 1) keyCount = 1;
 		if (keyCount > ExpressionRule::MAX_KEYS) keyCount = ExpressionRule::MAX_KEYS;
 
-		// Row 1: Expression dropdown, 1-3 keys selector, key dropdowns + capture buttons, Remove X
+		// Row 1: Expression dropdown (full width, unclipped) + Remove X
 		wxBoxSizer* row1 = new wxBoxSizer(wxHORIZONTAL);
+		row1->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Expression:")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
 
-		wxArrayString exprChoices;
-		for (int e = 0; e < (int)EXPR_COUNT; ++e) {
-			exprChoices.Add(CExpressionManager::GetExpressionName((EExpressionType)e));
+		wxChoice* exprChoice = new wxChoice(m_exprScroll, baseId + 0, wxDefaultPosition, wxDefaultSize);
+		int selectedExprIdx = 0;
+		for (int e = 0; e < (int)EXPR_BUILTIN_COUNT; ++e) {
+			int idx = exprChoice->Append(CExpressionManager::GetExpressionName((EExpressionType)e));
+			if (rules[i].expression == (EExpressionType)e)
+				selectedExprIdx = idx;
 		}
-		wxChoice* exprChoice = new wxChoice(m_exprScroll, baseId + 0, wxDefaultPosition, wxSize(145, -1), exprChoices);
-		exprChoice->SetSelection((int)rules[i].expression);
-		row1->Add(exprChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
-		exprChoice->Connect(baseId + 0, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprTypeSelected), NULL, this);
-
-		wxArrayString countChoices;
-		countChoices.Add(_("1 key"));
-		countChoices.Add(_("2 keys"));
-		countChoices.Add(_("3 keys"));
-		wxChoice* countChoice = new wxChoice(m_exprScroll, baseId + 1, wxDefaultPosition, wxSize(72, -1), countChoices);
-		countChoice->SetSelection((int)(keyCount - 1));
-		row1->Add(countChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
-		countChoice->Connect(baseId + 1, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprKeyCountSelected), NULL, this);
-
-		for (unsigned int slot = 0; slot < keyCount; ++slot) {
-			if (slot > 0) {
-				row1->Add(new wxStaticText(m_exprScroll, wxID_ANY, _T("+")), 0, wxALIGN_CENTER_VERTICAL|wxLEFT|wxRIGHT, 2);
+		bool matchedCustom = false;
+		for (size_t c = 0; c < customNames.size(); ++c) {
+			wxString lbl = wxString::Format(_("Custom: %s"), customNames[c].c_str());
+			int idx = exprChoice->Append(lbl, new wxStringClientData(customNames[c]));
+			if (rules[i].expression == EXPR_CUSTOM && rules[i].customName.CmpNoCase(customNames[c]) == 0) {
+				selectedExprIdx = idx;
+				matchedCustom = true;
 			}
-			int keyId = baseId + 2 + (int)(slot * 2);
-			int capId = baseId + 3 + (int)(slot * 2);
-
-			wxChoice* keyChoice = new wxChoice(m_exprScroll, keyId, wxDefaultPosition, wxSize(74, -1));
-			PopulateMacroKeyChoice(keyChoice, rules[i].keys[slot]);
-			row1->Add(keyChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 2);
-			keyChoice->Connect(keyId, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprKeyChoiceSelected), NULL, this);
-
-			wxButton* capBtn = new wxButton(m_exprScroll, capId, _T("..."), wxDefaultPosition, wxSize(26, -1));
-			if (WConfiguration::ShowToolTips())
-				capBtn->SetToolTip(_("Press a key to capture"));
-			row1->Add(capBtn, 0, wxALIGN_CENTER_VERTICAL);
-			capBtn->Connect(capId, wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WConfiguration::OnExprCaptureClick), NULL, this);
 		}
+		if (rules[i].expression == EXPR_CUSTOM && !matchedCustom && !rules[i].customName.IsEmpty()) {
+			wxString lbl = wxString::Format(_("Custom: %s (missing)"), rules[i].customName.c_str());
+			selectedExprIdx = exprChoice->Append(lbl, new wxStringClientData(rules[i].customName));
+		}
+		exprChoice->SetSelection(selectedExprIdx);
+		row1->Add(exprChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 6);
+		exprChoice->Connect(baseId + 0, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprTypeSelected), NULL, this);
 
 		row1->AddStretchSpacer(1);
 		wxButton* remBtn = new wxButton(m_exprScroll, baseId + 11, _T("X"), wxDefaultPosition, wxSize(26, -1));
@@ -2741,35 +2774,68 @@ void WConfiguration::RebuildExpressionsUI()
 
 		m_exprSizer->Add(row1, 0, wxEXPAND|wxBOTTOM, 2);
 
-		// Row 2: Function, Confidence (%), Hold (ms)
+		// Row 2: Key count selector + 1-3 key slots (all unclipped)
 		wxBoxSizer* row2 = new wxBoxSizer(wxHORIZONTAL);
 
-		row2->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Function:")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+		wxArrayString countChoices;
+		countChoices.Add(_("1 key"));
+		countChoices.Add(_("2 keys"));
+		countChoices.Add(_("3 keys"));
+		wxChoice* countChoice = new wxChoice(m_exprScroll, baseId + 1, wxDefaultPosition, wxDefaultSize, countChoices);
+		countChoice->SetSelection((int)(keyCount - 1));
+		row2->Add(countChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 6);
+		countChoice->Connect(baseId + 1, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprKeyCountSelected), NULL, this);
+
+		for (unsigned int slot = 0; slot < keyCount; ++slot) {
+			if (slot > 0) {
+				row2->Add(new wxStaticText(m_exprScroll, wxID_ANY, _T("+")), 0, wxALIGN_CENTER_VERTICAL|wxLEFT|wxRIGHT, 2);
+			}
+			int keyId = baseId + 2 + (int)(slot * 2);
+			int capId = baseId + 3 + (int)(slot * 2);
+
+			wxChoice* keyChoice = new wxChoice(m_exprScroll, keyId, wxDefaultPosition, wxDefaultSize);
+			PopulateMacroKeyChoice(keyChoice, rules[i].keys[slot]);
+			row2->Add(keyChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 2);
+			keyChoice->Connect(keyId, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprKeyChoiceSelected), NULL, this);
+
+			wxButton* capBtn = new wxButton(m_exprScroll, capId, _T("..."), wxDefaultPosition, wxSize(26, -1));
+			if (WConfiguration::ShowToolTips())
+				capBtn->SetToolTip(_("Press a key to capture"));
+			row2->Add(capBtn, 0, wxALIGN_CENTER_VERTICAL);
+			capBtn->Connect(capId, wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WConfiguration::OnExprCaptureClick), NULL, this);
+		}
+
+		m_exprSizer->Add(row2, 0, wxEXPAND|wxLEFT|wxBOTTOM, 2);
+
+		// Row 3: Function (unclipped), Confidence (%), Hold (ms)
+		wxBoxSizer* row3 = new wxBoxSizer(wxHORIZONTAL);
+
+		row3->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Function:")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
 
 		wxArrayString modeChoices;
 		modeChoices.Add(_("Press and release"));
 		modeChoices.Add(_("Hold while active"));
 		modeChoices.Add(_("Toggle (ON/OFF)"));
-		wxChoice* modeChoice = new wxChoice(m_exprScroll, baseId + 8, wxDefaultPosition, wxSize(145, -1), modeChoices);
+		wxChoice* modeChoice = new wxChoice(m_exprScroll, baseId + 8, wxDefaultPosition, wxDefaultSize, modeChoices);
 		modeChoice->SetSelection((int)rules[i].mode);
-		row2->Add(modeChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
+		row3->Add(modeChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
 		modeChoice->Connect(baseId + 8, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprModeSelected), NULL, this);
 
-		row2->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Confidence (%):")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+		row3->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Confidence (%):")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
 		wxSpinCtrl* confSpin = new wxSpinCtrl(m_exprScroll, baseId + 9,
 			wxString::Format(_T("%u"), rules[i].minConfidencePct),
-			wxDefaultPosition, wxSize(58, -1), wxSP_ARROW_KEYS, 50, 95, (int)rules[i].minConfidencePct);
-		row2->Add(confSpin, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
+			wxDefaultPosition, wxSize(56, -1), wxSP_ARROW_KEYS, 50, 95, (int)rules[i].minConfidencePct);
+		row3->Add(confSpin, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 8);
 		confSpin->Connect(baseId + 9, wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(WConfiguration::OnExprConfUpdated), NULL, this);
 
-		row2->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Hold (ms):")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
+		row3->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Hold (ms):")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
 		wxSpinCtrl* holdSpin = new wxSpinCtrl(m_exprScroll, baseId + 10,
 			wxString::Format(_T("%u"), rules[i].holdMs),
-			wxDefaultPosition, wxSize(68, -1), wxSP_ARROW_KEYS, 100, 2000, (int)rules[i].holdMs);
-		row2->Add(holdSpin, 0, wxALIGN_CENTER_VERTICAL);
+			wxDefaultPosition, wxSize(64, -1), wxSP_ARROW_KEYS, 100, 2000, (int)rules[i].holdMs);
+		row3->Add(holdSpin, 0, wxALIGN_CENTER_VERTICAL);
 		holdSpin->Connect(baseId + 10, wxEVT_COMMAND_SPINCTRL_UPDATED, wxSpinEventHandler(WConfiguration::OnExprHoldUpdated), NULL, this);
 
-		m_exprSizer->Add(row2, 0, wxEXPAND|wxLEFT|wxBOTTOM, 2);
+		m_exprSizer->Add(row3, 0, wxEXPAND|wxLEFT|wxBOTTOM, 2);
 	}
 
 	m_exprScroll->FitInside();
@@ -2802,10 +2868,34 @@ void WConfiguration::OnAddExprClick( wxCommandEvent& event )
 	event.Skip(false);
 }
 
+void WConfiguration::OnTrainExprClick( wxCommandEvent& event )
+{
+	WExprTrainDialog dlg(this);
+	dlg.ShowModal();
+	RebuildExpressionsUI();
+	Changed();
+	event.Skip(false);
+}
+
 void WConfiguration::OnExprTypeSelected( wxCommandEvent& event )
 {
 	size_t idx = (size_t)((event.GetId() - FIRST_EXPR_CONTROL_ID) / EXPR_CONTROL_STRIDE);
-	wxGetApp().GetController().GetVisionPipeline().GetExpressionManager().SetRuleExpression(idx, (EExpressionType)event.GetSelection());
+	int sel = event.GetSelection();
+	CExpressionManager& em = wxGetApp().GetController().GetVisionPipeline().GetExpressionManager();
+	if (sel >= 0 && sel < (int)EXPR_BUILTIN_COUNT) {
+		em.SetRuleExpression(idx, (EExpressionType)sel);
+	}
+	else if (sel >= (int)EXPR_BUILTIN_COUNT) {
+		wxChoice* choice = wxDynamicCast(event.GetEventObject(), wxChoice);
+		wxString customName;
+		if (choice) {
+			wxStringClientData* cd = dynamic_cast<wxStringClientData*>(choice->GetClientObject((unsigned int)sel));
+			if (cd) customName = cd->GetData();
+		}
+		if (!customName.IsEmpty()) {
+			em.SetRuleExpression(idx, EXPR_CUSTOM, customName);
+		}
+	}
 	Changed();
 	event.Skip(false);
 }

@@ -1417,8 +1417,113 @@ msgid "Enable facial expression recognition (uses extra CPU when enabled)"
 msgstr "Ativar reconhecimento de expressões faciais (usa mais CPU quando ligado)"
 
 #: ../src/wconfiguration.cpp:755
-msgid "Add expression"
-msgstr "Adicionar expressão"
+msgid "Add action"
+msgstr "Adicionar ação"
+
+#: ../src/wconfiguration.cpp:758
+msgid "Train expression"
+msgstr "Treinar expressão"
+
+#: ../src/wconfiguration.cpp:588
+msgid "Volume:"
+msgstr "Volume:"
+
+#: ../src/wconfiguration.cpp:592
+msgid "Click beep volume (0 to 100%)."
+msgstr "Volume do bip no clique (0 a 100%)."
+
+#: ../src/wconfiguration.cpp:2650
+msgid "Expression:"
+msgstr "Expressão:"
+
+#: ../src/wconfiguration.cpp:2660
+#, c-format
+msgid "Custom: %s"
+msgstr "Personalizada: %s"
+
+#: ../src/wconfiguration.cpp:2668
+#, c-format
+msgid "Custom: %s (missing)"
+msgstr "Personalizada: %s (ausente)"
+
+#: ../src/wexprtraindialog.cpp:31
+msgid "Train Expression"
+msgstr "Treinar Expressão"
+
+#: ../src/wexprtraindialog.cpp:47
+msgid ""
+"Name your expression and click Start training.\n"
+"Keep a neutral face first, then perform and hold your expression."
+msgstr ""
+"Dê um nome à sua expressão e clique em Iniciar treinamento.\n"
+"Mantenha o rosto neutro primeiro e depois faça e segure a expressão."
+
+#: ../src/wexprtraindialog.cpp:52
+msgid "Expression name:"
+msgstr "Nome da expressão:"
+
+#: ../src/wexprtraindialog.cpp:55
+msgid "Start training"
+msgstr "Iniciar treinamento"
+
+#: ../src/wexprtraindialog.cpp:60
+msgid "Type a name and click 'Start training' when ready."
+msgstr "Digite um nome e clique em 'Iniciar treinamento' quando estiver pronto."
+
+#: ../src/wexprtraindialog.cpp:74
+msgid "Saved custom expressions"
+msgstr "Expressões personalizadas salvas"
+
+#: ../src/wexprtraindialog.cpp:78
+msgid "Delete selected"
+msgstr "Excluir selecionada"
+
+#: ../src/wexprtraindialog.cpp:135
+msgid "Please enter a name for the expression first."
+msgstr "Digite um nome para a expressão primeiro."
+
+#: ../src/wexprtraindialog.cpp:141
+msgid "Face detector model (YuNet) not loaded."
+msgstr "Modelo detector de rosto (YuNet) não carregado."
+
+#: ../src/wexprtraindialog.cpp:160
+msgid "Step 1/2: Keep your face NEUTRAL and still..."
+msgstr "Passo 1/2: Mantenha o rosto NEUTRO e parado..."
+
+#: ../src/wexprtraindialog.cpp:161
+msgid "Capturing neutral baseline..."
+msgstr "Capturando rosto neutro..."
+
+#: ../src/wexprtraindialog.cpp:186
+msgid "Expression saved!"
+msgstr "Expressão salva!"
+
+#: ../src/wexprtraindialog.cpp:187
+#, c-format
+msgid "'%s' is now available in the Expressions list."
+msgstr "'%s' já está disponível na lista de Expressões."
+
+#: ../src/wexprtraindialog.cpp:196
+msgid "Training failed"
+msgstr "Falha no treinamento"
+
+#: ../src/wexprtraindialog.cpp:197
+msgid "Not enough change from neutral face. Try a more distinct expression."
+msgstr "Diferença pequena em relação ao rosto neutro. Tente uma expressão mais marcante."
+
+#: ../src/wexprtraindialog.cpp:216
+#, c-format
+msgid "Get ready: make the expression '%s' now!"
+msgstr "Prepare-se: faça a expressão '%s' agora!"
+
+#: ../src/wexprtraindialog.cpp:218
+msgid "Capturing expression samples..."
+msgstr "Capturando amostras da expressão..."
+
+#: ../src/wexprtraindialog.cpp:222
+#, c-format
+msgid "Step 2/2: HOLD the expression '%s'!"
+msgstr "Passo 2/2: SEGURE a expressão '%s'!"
 
 #: ../src/wconfiguration.cpp:758
 msgid "Expressions"

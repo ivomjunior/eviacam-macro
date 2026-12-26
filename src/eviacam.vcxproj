@@ -484,6 +484,7 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClCompile Include="faceidentity.cpp" />
     <ClCompile Include="wfaceenrolldialog.cpp" />
     <ClCompile Include="expressionmanager.cpp" />
+    <ClCompile Include="wexprtraindialog.cpp" />
     <ClCompile Include="wmotiontraindialog.cpp" />
     <ClCompile Include="paths.cpp" />
     <ClCompile Include="pointeraction.cpp" />
@@ -523,6 +524,7 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClInclude Include="faceidentity.h" />
     <ClInclude Include="wfaceenrolldialog.h" />
     <ClInclude Include="expressionmanager.h" />
+    <ClInclude Include="wexprtraindialog.h" />
     <ClInclude Include="wmotiontraindialog.h" />
     <ClInclude Include="langnames-utf8.h" />
     <ClInclude Include="mousecommand.h" />

@@ -143,9 +143,11 @@ private:
 	int PreprocessImage ();
 	void ComputeFaceTrackArea (const cv::Mat& colorImage);
 	void ProcessFaceEnrollmentFrame (const cv::Mat& colorImage);
+	void ProcessExpressionTrainingFrame (const cv::Mat& colorImage);
 	void SetThreadPeriod (int value);
 	void NewTracker(cv::Mat &image, float &xVel, float &yVel);
 	wxString GetFaceProfilePath() const;
+	wxString GetCustomExpressionsPath() const;
 };
 
 #endif

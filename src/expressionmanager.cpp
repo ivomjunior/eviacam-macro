@@ -13,14 +13,21 @@
 #include "simplelog.h"
 
 #include <opencv2/calib3d.hpp>
+#include <opencv2/core/persistence.hpp>
 #include <opencv2/imgproc.hpp>
 #include <wx/app.h>
+#include <wx/filename.h>
 #include <wx/intl.h>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 
-static const int kFerIndexForExpr[EXPR_COUNT] = {
+static const int kNeutralTargetSamples = 6;
+static const int kExprTargetSamples = 10;
+static const unsigned long kPrepareDelayMs = 1200UL;
+static const int kFeatureDim = 586; // 24*24 CLAHE patch + 7 FER probs + 3 geom ratios
+
+static const int kFerIndexForExpr[EXPR_BUILTIN_COUNT] = {
 	6,  // EXPR_SURPRISED -> surprised
 	3,  // EXPR_HAPPY     -> happy
 	0,  // EXPR_ANGRY     -> angry
@@ -59,6 +66,12 @@ CExpressionManager::CExpressionManager()
 	: m_hasModel(false)
 	, m_enabled(false)
 	, m_stopping(false)
+	, m_trainActive(false)
+	, m_trainCompleted(false)
+	, m_trainFailed(false)
+	, m_trainFaceVisible(false)
+	, m_trainPhase(TRAIN_IDLE)
+	, m_trainPhaseStartMs(0)
 	, m_liveConfPct(0)
 	, m_liveTiltDeg(0.0f)
 	, m_liveValid(false)
@@ -148,7 +161,8 @@ std::vector<ExpressionRule> CExpressionManager::GetRulesCopy() const
 void CExpressionManager::AddRule(const ExpressionRule& rule)
 {
 	ExpressionRule r = rule;
-	if (r.expression < 0 || r.expression >= EXPR_COUNT) r.expression = EXPR_SURPRISED;
+	if (r.expression < 0 || r.expression > EXPR_CUSTOM) r.expression = EXPR_SURPRISED;
+	if (r.expression != EXPR_CUSTOM) r.customName.Clear();
 	if (r.keyCount < 1) r.keyCount = 1;
 	if (r.keyCount > ExpressionRule::MAX_KEYS) r.keyCount = ExpressionRule::MAX_KEYS;
 	if (r.mode < EXPR_MODE_TAP || r.mode > EXPR_MODE_TOGGLE) r.mode = EXPR_MODE_TAP;
@@ -180,15 +194,19 @@ void CExpressionManager::RemoveRule(size_t index)
 		DispatchComboAsync(toRelease, false, false);
 }
 
-void CExpressionManager::SetRuleExpression(size_t index, EExpressionType expr)
+void CExpressionManager::SetRuleExpression(size_t index, EExpressionType expr, const wxString& customName)
 {
 	std::vector<KeyboardCode> toRelease;
 	{
 		wxCriticalSectionLocker lock(m_cs);
 		if (index >= m_rules.size()) return;
 		ReleaseRuleLocked(m_rules[index], toRelease);
-		if (expr < 0 || expr >= EXPR_COUNT) expr = EXPR_SURPRISED;
+		if (expr < 0 || expr > EXPR_CUSTOM) expr = EXPR_SURPRISED;
 		m_rules[index].expression = expr;
+		if (expr == EXPR_CUSTOM)
+			m_rules[index].customName = customName;
+		else
+			m_rules[index].customName.Clear();
 	}
 	if (!toRelease.empty())
 		DispatchComboAsync(toRelease, false, false);
@@ -320,95 +338,458 @@ void CExpressionManager::DispatchComboAsync(const std::vector<KeyboardCode>& key
 	});
 }
 
-void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace& face)
+void CExpressionManager::SetCustomStoragePath(const std::string& path)
 {
-	bool enabled = false;
+	wxCriticalSectionLocker lock(m_cs);
+	m_customStoragePath = path;
+}
+
+bool CExpressionManager::LoadCustomExpressions(const std::string& path)
+{
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		m_customStoragePath = path;
+	}
+	if (path.empty()) return false;
+
+	std::ifstream test(path.c_str(), std::ios::binary);
+	if (!test.is_open()) return false;
+	test.close();
+
+	try {
+		cv::FileStorage fs(path, cv::FileStorage::READ);
+		if (!fs.isOpened()) return false;
+
+		cv::FileNode listNode = fs["expressions"];
+		if (listNode.type() != cv::FileNode::SEQ) return false;
+
+		std::vector<CustomExpression> loaded;
+		for (cv::FileNodeIterator it = listNode.begin(); it != listNode.end(); ++it) {
+			std::string nameUtf8;
+			cv::Mat meanNeutral, unitDir;
+			float targetProj = 0.0f;
+			(*it)["name"] >> nameUtf8;
+			(*it)["meanNeutral"] >> meanNeutral;
+			(*it)["unitDir"] >> unitDir;
+			(*it)["targetProj"] >> targetProj;
+
+			if (nameUtf8.empty() || meanNeutral.empty() || unitDir.empty() ||
+				meanNeutral.cols != kFeatureDim || unitDir.cols != kFeatureDim ||
+				meanNeutral.rows != 1 || unitDir.rows != 1 ||
+				targetProj <= 1e-5f) {
+				continue;
+			}
+
+			CustomExpression ce;
+			ce.name = wxString::FromUTF8(nameUtf8.c_str());
+			meanNeutral.convertTo(ce.meanNeutral, CV_32F);
+			unitDir.convertTo(ce.unitDir, CV_32F);
+			ce.targetProj = targetProj;
+			loaded.push_back(ce);
+		}
+
+		wxCriticalSectionLocker lock(m_cs);
+		m_customExpressions = loaded;
+		SLOG_INFO("Loaded %lu custom expressions from %s", (unsigned long)loaded.size(), path.c_str());
+		return true;
+	}
+	catch (const cv::Exception& e) {
+		SLOG_WARNING("Failed to load custom expressions (%s): %s", path.c_str(), e.what());
+		return false;
+	}
+}
+
+bool CExpressionManager::SaveCustomExpressionsLocked() const
+{
+	if (m_customStoragePath.empty()) return false;
+	try {
+		wxString wpath = wxString::FromUTF8(m_customStoragePath.c_str());
+		wxFileName fn(wpath);
+		wxString dir = fn.GetPath();
+		if (!dir.IsEmpty() && !wxDirExists(dir)) {
+			wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+		}
+
+		cv::FileStorage fs(m_customStoragePath, cv::FileStorage::WRITE);
+		if (!fs.isOpened()) return false;
+
+		fs << "expressions" << "[";
+		for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+			const CustomExpression& ce = m_customExpressions[i];
+			std::string nameUtf8(ce.name.mb_str(wxConvUTF8));
+			fs << "{";
+			fs << "name" << nameUtf8;
+			fs << "meanNeutral" << ce.meanNeutral;
+			fs << "unitDir" << ce.unitDir;
+			fs << "targetProj" << ce.targetProj;
+			fs << "}";
+		}
+		fs << "]";
+		fs.release();
+		return true;
+	}
+	catch (const cv::Exception& e) {
+		SLOG_WARNING("Failed to save custom expressions (%s): %s", m_customStoragePath.c_str(), e.what());
+		return false;
+	}
+}
+
+bool CExpressionManager::SaveCustomExpressions() const
+{
+	wxCriticalSectionLocker lock(m_cs);
+	return SaveCustomExpressionsLocked();
+}
+
+std::vector<wxString> CExpressionManager::GetCustomExpressionNames() const
+{
+	wxCriticalSectionLocker lock(m_cs);
+	std::vector<wxString> names;
+	names.reserve(m_customExpressions.size());
+	for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+		names.push_back(m_customExpressions[i].name);
+	}
+	return names;
+}
+
+bool CExpressionManager::DeleteCustomExpression(const wxString& name)
+{
+	std::vector< std::vector<KeyboardCode> > toRelease;
+	bool removed = false;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+			if (m_customExpressions[i].name.CmpNoCase(name) == 0) {
+				m_customExpressions.erase(m_customExpressions.begin() + i);
+				removed = true;
+				break;
+			}
+		}
+		if (removed) {
+			for (size_t i = 0; i < m_rules.size(); ++i) {
+				if (m_rules[i].expression == EXPR_CUSTOM && m_rules[i].customName.CmpNoCase(name) == 0) {
+					std::vector<KeyboardCode> keys;
+					ReleaseRuleLocked(m_rules[i], keys);
+					if (!keys.empty()) toRelease.push_back(keys);
+				}
+			}
+			SaveCustomExpressionsLocked();
+		}
+	}
+	for (size_t i = 0; i < toRelease.size(); ++i) {
+		DispatchComboAsync(toRelease[i], false, false);
+	}
+	return removed;
+}
+
+bool CExpressionManager::StartCustomTraining(const wxString& name)
+{
+	wxString trimmed = name;
+	trimmed.Trim(true).Trim(false);
+	if (trimmed.IsEmpty()) return false;
+
+	wxCriticalSectionLocker lock(m_cs);
+	m_trainNeutralSamples.clear();
+	m_trainExprSamples.clear();
+	m_trainName = trimmed;
+	m_trainPhase = TRAIN_NEUTRAL;
+	m_trainPhaseStartMs = CTimeUtil::GetMiliCount();
+	m_trainActive = true;
+	m_trainCompleted = false;
+	m_trainFailed = false;
+	m_trainFaceVisible = false;
+	return true;
+}
+
+void CExpressionManager::CancelCustomTraining()
+{
+	wxCriticalSectionLocker lock(m_cs);
+	m_trainActive = false;
+	m_trainCompleted = false;
+	m_trainFailed = false;
+	m_trainFaceVisible = false;
+	m_trainPhase = TRAIN_IDLE;
+	m_trainNeutralSamples.clear();
+	m_trainExprSamples.clear();
+}
+
+bool CExpressionManager::IsCustomTrainingActive() const
+{
+	wxCriticalSectionLocker lock(m_cs);
+	return m_trainActive;
+}
+
+void CExpressionManager::GetCustomTrainingStatus(bool& active, EExprTrainPhase& phase, int& progressPct,
+	bool& completed, bool& failed, bool& faceVisible, wxString& nameOut) const
+{
+	wxCriticalSectionLocker lock(m_cs);
+	active = m_trainActive;
+	phase = m_trainPhase;
+	completed = m_trainCompleted;
+	failed = m_trainFailed;
+	faceVisible = m_trainFaceVisible;
+	nameOut = m_trainName;
+
+	if (completed) {
+		progressPct = 100;
+	}
+	else if (m_trainPhase == TRAIN_NEUTRAL) {
+		progressPct = (int)((m_trainNeutralSamples.size() * 40) / kNeutralTargetSamples);
+	}
+	else if (m_trainPhase == TRAIN_PREPARE) {
+		progressPct = 40;
+	}
+	else if (m_trainPhase == TRAIN_EXPRESSION) {
+		progressPct = 40 + (int)((m_trainExprSamples.size() * 60) / kExprTargetSamples);
+	}
+	else {
+		progressPct = 0;
+	}
+	if (progressPct < 0) progressPct = 0;
+	if (progressPct > 100) progressPct = 100;
+}
+
+void CExpressionManager::NotifyNoFaceDuringTraining()
+{
+	wxCriticalSectionLocker lock(m_cs);
+	m_trainFaceVisible = false;
+}
+
+bool CExpressionManager::ExtractFeatureVector(const cv::Mat& bgrImage, const DetectedFace& face,
+	cv::Mat& featOut, float probsOut[7], bool& ferValidOut, float& tiltDegOut)
+{
+	ferValidOut = false;
+	for (int i = 0; i < 7; ++i) probsOut[i] = 0.0f;
+
+	if (!face.hasLandmarks || bgrImage.empty() || bgrImage.channels() != 3)
+		return false;
+
+	const double pi = 3.14159265358979323846;
+	tiltDegOut = (float)(std::atan2(
+		face.leftEye.y - face.rightEye.y,
+		face.leftEye.x - face.rightEye.x) * (180.0 / pi));
+
 	bool hasModel = false;
 	bool stopping = false;
 	{
 		wxCriticalSectionLocker lock(m_cs);
-		enabled = m_enabled;
 		hasModel = m_hasModel;
+		stopping = m_stopping;
+	}
+	if (stopping) return false;
+
+	try {
+		static const float kStdPts[5][2] = {
+			{ 38.2946f, 51.6963f },
+			{ 73.5318f, 51.5014f },
+			{ 56.0252f, 71.7366f },
+			{ 41.5493f, 92.3655f },
+			{ 70.7299f, 92.2041f }
+		};
+		cv::Mat srcPts(5, 2, CV_32F);
+		srcPts.at<float>(0, 0) = face.rightEye.x;   srcPts.at<float>(0, 1) = face.rightEye.y;
+		srcPts.at<float>(1, 0) = face.leftEye.x;    srcPts.at<float>(1, 1) = face.leftEye.y;
+		srcPts.at<float>(2, 0) = face.noseTip.x;    srcPts.at<float>(2, 1) = face.noseTip.y;
+		srcPts.at<float>(3, 0) = face.rightMouth.x; srcPts.at<float>(3, 1) = face.rightMouth.y;
+		srcPts.at<float>(4, 0) = face.leftMouth.x;  srcPts.at<float>(4, 1) = face.leftMouth.y;
+
+		cv::Mat dstPts(5, 2, CV_32F, const_cast<float*>(&kStdPts[0][0]));
+		cv::Mat trans = cv::estimateAffine2D(srcPts, dstPts);
+		if (trans.empty()) return false;
+
+		cv::Mat alignedBgr;
+		cv::warpAffine(bgrImage, alignedBgr, trans, cv::Size(112, 112));
+
+		if (hasModel) {
+			cv::Mat alignedFer;
+			alignedBgr.convertTo(alignedFer, CV_32F, 1.0 / 255.0);
+			alignedFer -= cv::Scalar(0.5, 0.5, 0.5);
+			alignedFer /= cv::Scalar(0.5, 0.5, 0.5);
+
+			cv::Mat blob = cv::dnn::blobFromImage(alignedFer);
+			cv::Mat out;
+			{
+				wxCriticalSectionLocker lock(m_cs);
+				if (m_hasModel && !m_stopping) {
+					m_net.setInput(blob, "data");
+					out = m_net.forward("label").clone();
+				}
+			}
+
+			if (!out.empty() && out.total() >= 7) {
+				float logits[7];
+				float maxLogit = -1e9f;
+				for (int i = 0; i < 7; ++i) {
+					logits[i] = out.at<float>(0, i);
+					if (logits[i] > maxLogit) maxLogit = logits[i];
+				}
+				float sumExp = 0.0f;
+				for (int i = 0; i < 7; ++i) {
+					probsOut[i] = std::exp(logits[i] - maxLogit);
+					sumExp += probsOut[i];
+				}
+				if (sumExp > 1e-6f) {
+					for (int i = 0; i < 7; ++i) probsOut[i] /= sumExp;
+					ferValidOut = true;
+				}
+			}
+		}
+
+		// Build 586-float normalized feature vector
+		cv::Mat gray, grayEq, small;
+		cv::cvtColor(alignedBgr, gray, cv::COLOR_BGR2GRAY);
+		cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.0, cv::Size(4, 4));
+		clahe->apply(gray, grayEq);
+		cv::resize(grayEq, small, cv::Size(24, 24), 0, 0, cv::INTER_AREA);
+
+		cv::Mat patchF;
+		small.convertTo(patchF, CV_32F);
+		patchF = patchF.reshape(1, 1); // 1x576
+		cv::Scalar meanVal = cv::mean(patchF);
+		patchF -= meanVal[0];
+		double pNorm = cv::norm(patchF);
+		if (pNorm > 1e-5) {
+			patchF /= pNorm;
+		}
+
+		featOut = cv::Mat::zeros(1, kFeatureDim, CV_32F);
+		patchF.copyTo(featOut(cv::Rect(0, 0, 576, 1)));
+
+		for (int i = 0; i < 7; ++i) {
+			featOut.at<float>(0, 576 + i) = ferValidOut ? (probsOut[i] * 0.5f) : 0.0f;
+		}
+
+		float eyeDist = (float)std::hypot(face.leftEye.x - face.rightEye.x, face.leftEye.y - face.rightEye.y);
+		if (eyeDist < 5.0f) eyeDist = 5.0f;
+		float mouthWidth = (float)std::hypot(face.leftMouth.x - face.rightMouth.x, face.leftMouth.y - face.rightMouth.y);
+		float mouthCenterY = 0.5f * (face.leftMouth.y + face.rightMouth.y);
+		float tiltNorm = tiltDegOut / 30.0f;
+		if (tiltNorm < -1.0f) tiltNorm = -1.0f;
+		if (tiltNorm > 1.0f) tiltNorm = 1.0f;
+
+		featOut.at<float>(0, 583) = (mouthWidth / eyeDist) * 0.35f;
+		featOut.at<float>(0, 584) = ((mouthCenterY - face.noseTip.y) / eyeDist) * 0.35f;
+		featOut.at<float>(0, 585) = tiltNorm * 0.35f;
+		return true;
+	}
+	catch (const cv::Exception& e) {
+		SLOG_WARNING("Expression feature extraction error: %s", e.what());
+		return false;
+	}
+}
+
+void CExpressionManager::ProcessTrainingFrame(const cv::Mat& bgrImage, const DetectedFace& face)
+{
+	if (!IsCustomTrainingActive()) return;
+
+	cv::Mat feat;
+	float probs[7] = { 0.0f };
+	bool ferValid = false;
+	float tiltDeg = 0.0f;
+	if (!ExtractFeatureVector(bgrImage, face, feat, probs, ferValid, tiltDeg)) {
+		NotifyNoFaceDuringTraining();
+		return;
+	}
+
+	const unsigned long nowMs = CTimeUtil::GetMiliCount();
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		if (!m_trainActive) return;
+		m_trainFaceVisible = true;
+
+		if (m_trainPhase == TRAIN_NEUTRAL) {
+			m_trainNeutralSamples.push_back(feat);
+			if ((int)m_trainNeutralSamples.size() >= kNeutralTargetSamples) {
+				m_trainPhase = TRAIN_PREPARE;
+				m_trainPhaseStartMs = nowMs;
+			}
+		}
+		else if (m_trainPhase == TRAIN_PREPARE) {
+			if (nowMs >= m_trainPhaseStartMs && (nowMs - m_trainPhaseStartMs) >= kPrepareDelayMs) {
+				m_trainPhase = TRAIN_EXPRESSION;
+				m_trainPhaseStartMs = nowMs;
+			}
+		}
+		else if (m_trainPhase == TRAIN_EXPRESSION) {
+			m_trainExprSamples.push_back(feat);
+			if ((int)m_trainExprSamples.size() >= kExprTargetSamples) {
+				cv::Mat meanNeutral = cv::Mat::zeros(1, kFeatureDim, CV_32F);
+				for (size_t i = 0; i < m_trainNeutralSamples.size(); ++i) {
+					meanNeutral += m_trainNeutralSamples[i];
+				}
+				meanNeutral /= (float)m_trainNeutralSamples.size();
+
+				cv::Mat meanExpr = cv::Mat::zeros(1, kFeatureDim, CV_32F);
+				for (size_t i = 0; i < m_trainExprSamples.size(); ++i) {
+					meanExpr += m_trainExprSamples[i];
+				}
+				meanExpr /= (float)m_trainExprSamples.size();
+
+				cv::Mat delta = meanExpr - meanNeutral;
+				float targetProj = (float)cv::norm(delta);
+
+				if (targetProj < 0.05f) {
+					m_trainFailed = true;
+					m_trainActive = false;
+					m_trainPhase = TRAIN_IDLE;
+				}
+				else {
+					CustomExpression ce;
+					ce.name = m_trainName;
+					ce.meanNeutral = meanNeutral;
+					ce.unitDir = delta / targetProj;
+					ce.targetProj = targetProj;
+
+					bool replaced = false;
+					for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+						if (m_customExpressions[i].name.CmpNoCase(ce.name) == 0) {
+							m_customExpressions[i] = ce;
+							replaced = true;
+							break;
+						}
+					}
+					if (!replaced) {
+						m_customExpressions.push_back(ce);
+					}
+
+					SaveCustomExpressionsLocked();
+					m_trainCompleted = true;
+					m_trainActive = false;
+					m_trainPhase = TRAIN_IDLE;
+				}
+				m_trainNeutralSamples.clear();
+				m_trainExprSamples.clear();
+			}
+		}
+	}
+}
+
+void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace& face)
+{
+	bool enabled = false;
+	bool stopping = false;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		enabled = m_enabled;
 		stopping = m_stopping;
 	}
 	if (!enabled || stopping) return;
 	if (!face.hasLandmarks || bgrImage.empty() || bgrImage.channels() != 3) return;
 
-	// Compute head roll/tilt angle from YuNet eye landmarks
-	const double pi = 3.14159265358979323846;
-	float tiltDeg = (float)(std::atan2(
-		face.leftEye.y - face.rightEye.y,
-		face.leftEye.x - face.rightEye.x) * (180.0 / pi));
-
-	// Run MobileFaceNet FER if model is available
+	cv::Mat feat;
 	float probs[7] = { 0.0f };
 	bool ferValid = false;
+	float tiltDeg = 0.0f;
+	if (!ExtractFeatureVector(bgrImage, face, feat, probs, ferValid, tiltDeg))
+		return;
+
 	int bestIdx = 4; // neutral
 	float bestProb = 0.0f;
-
-	if (hasModel) {
-		try {
-			static const float kStdPts[5][2] = {
-				{ 38.2946f, 51.6963f },
-				{ 73.5318f, 51.5014f },
-				{ 56.0252f, 71.7366f },
-				{ 41.5493f, 92.3655f },
-				{ 70.7299f, 92.2041f }
-			};
-			cv::Mat srcPts(5, 2, CV_32F);
-			srcPts.at<float>(0, 0) = face.rightEye.x;   srcPts.at<float>(0, 1) = face.rightEye.y;
-			srcPts.at<float>(1, 0) = face.leftEye.x;    srcPts.at<float>(1, 1) = face.leftEye.y;
-			srcPts.at<float>(2, 0) = face.noseTip.x;    srcPts.at<float>(2, 1) = face.noseTip.y;
-			srcPts.at<float>(3, 0) = face.rightMouth.x; srcPts.at<float>(3, 1) = face.rightMouth.y;
-			srcPts.at<float>(4, 0) = face.leftMouth.x;  srcPts.at<float>(4, 1) = face.leftMouth.y;
-
-			cv::Mat dstPts(5, 2, CV_32F, const_cast<float*>(&kStdPts[0][0]));
-			cv::Mat trans = cv::estimateAffine2D(srcPts, dstPts);
-
-			if (!trans.empty()) {
-				cv::Mat aligned;
-				cv::warpAffine(bgrImage, aligned, trans, cv::Size(112, 112));
-				aligned.convertTo(aligned, CV_32F, 1.0 / 255.0);
-				aligned -= cv::Scalar(0.5, 0.5, 0.5);
-				aligned /= cv::Scalar(0.5, 0.5, 0.5);
-
-				cv::Mat blob = cv::dnn::blobFromImage(aligned);
-				cv::Mat out;
-				{
-					wxCriticalSectionLocker lock(m_cs);
-					if (m_hasModel && !m_stopping) {
-						m_net.setInput(blob, "data");
-						out = m_net.forward("label").clone();
-					}
-				}
-
-				if (!out.empty() && out.total() >= 7) {
-					float logits[7];
-					float maxLogit = -1e9f;
-					for (int i = 0; i < 7; ++i) {
-						logits[i] = out.at<float>(0, i);
-						if (logits[i] > maxLogit) maxLogit = logits[i];
-					}
-					float sumExp = 0.0f;
-					for (int i = 0; i < 7; ++i) {
-						probs[i] = std::exp(logits[i] - maxLogit);
-						sumExp += probs[i];
-					}
-					if (sumExp > 1e-6f) {
-						for (int i = 0; i < 7; ++i) {
-							probs[i] /= sumExp;
-							if (probs[i] > bestProb) {
-								bestProb = probs[i];
-								bestIdx = i;
-							}
-						}
-						ferValid = true;
-					}
-				}
+	if (ferValid) {
+		for (int i = 0; i < 7; ++i) {
+			if (probs[i] > bestProb) {
+				bestProb = probs[i];
+				bestIdx = i;
 			}
-		}
-		catch (const cv::Exception& e) {
-			SLOG_WARNING("FER inference error: %s", e.what());
 		}
 	}
 
@@ -422,9 +803,40 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 
 	{
 		wxCriticalSectionLocker lock(m_cs);
+
+		// Score all custom expressions
+		std::vector<float> customScores(m_customExpressions.size(), 0.0f);
+		wxString bestCustomName;
+		float bestCustomScore = 0.0f;
+		for (size_t c = 0; c < m_customExpressions.size(); ++c) {
+			const CustomExpression& ce = m_customExpressions[c];
+			if (ce.targetProj <= 1e-5f || ce.meanNeutral.cols != feat.cols || ce.unitDir.cols != feat.cols)
+				continue;
+			cv::Mat diff = feat - ce.meanNeutral;
+			float diffNorm = (float)cv::norm(diff);
+			float proj = (float)diff.dot(ce.unitDir);
+			float cosSim = (diffNorm > 1e-5f) ? (proj / diffNorm) : 0.0f;
+			float ratio = proj / ce.targetProj;
+			float score = 0.0f;
+			if (proj > 0.0f && cosSim >= 0.35f) {
+				score = ratio * (0.4f + 0.6f * cosSim);
+				if (score < 0.0f) score = 0.0f;
+				if (score > 1.0f) score = 1.0f;
+			}
+			customScores[c] = score;
+			if (score > bestCustomScore) {
+				bestCustomScore = score;
+				bestCustomName = ce.name;
+			}
+		}
+
 		m_liveValid = true;
 		m_liveTiltDeg = tiltDeg;
-		if (ferValid) {
+		if (bestCustomScore >= 0.45f && (!ferValid || bestIdx == 4 || bestCustomScore >= bestProb)) {
+			m_liveLabel = bestCustomName;
+			m_liveConfPct = (int)(bestCustomScore * 100.0f + 0.5f);
+		}
+		else if (ferValid) {
 			m_liveLabel = wxString::FromUTF8(kFerNames[bestIdx]);
 			m_liveConfPct = (int)(bestProb * 100.0f + 0.5f);
 		}
@@ -437,7 +849,16 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 			ExpressionRule& r = m_rules[i];
 			bool detected = false;
 
-			if (r.expression == EXPR_TILT_LEFT) {
+			if (r.expression == EXPR_CUSTOM) {
+				float thresh = (float)r.minConfidencePct / 100.0f;
+				for (size_t c = 0; c < m_customExpressions.size(); ++c) {
+					if (m_customExpressions[c].name.CmpNoCase(r.customName) == 0) {
+						detected = (customScores[c] >= thresh);
+						break;
+					}
+				}
+			}
+			else if (r.expression == EXPR_TILT_LEFT) {
 				float minDeg = 10.0f + ((float)r.minConfidencePct - 50.0f) * 0.25f;
 				detected = (tiltDeg >= minDeg);
 			}
@@ -558,6 +979,7 @@ void CExpressionManager::WriteProfileData(wxConfigBase* pConfObj)
 	for (size_t i = 0; i < m_rules.size(); ++i) {
 		wxString prefix = wxString::Format(_T("rule%lu_"), (unsigned long)i);
 		pConfObj->Write(prefix + _T("expr"), (long)m_rules[i].expression);
+		pConfObj->Write(prefix + _T("customName"), m_rules[i].customName);
 		pConfObj->Write(prefix + _T("keyCount"), (long)m_rules[i].keyCount);
 		pConfObj->Write(prefix + _T("key0"), (long)m_rules[i].keys[0].get_native());
 		pConfObj->Write(prefix + _T("key1"), (long)m_rules[i].keys[1].get_native());
@@ -591,7 +1013,9 @@ void CExpressionManager::ReadProfileData(wxConfigBase* pConfObj)
 		long exprVal = 0, keyCountVal = 1, k0 = 0, k1 = 0, k2 = 0;
 		long modeVal = 0, confVal = 65, holdVal = 350, cdVal = 700;
 
+		wxString customName;
 		pConfObj->Read(prefix + _T("expr"), &exprVal, 0);
+		pConfObj->Read(prefix + _T("customName"), &customName, wxEmptyString);
 		pConfObj->Read(prefix + _T("keyCount"), &keyCountVal, 1);
 		pConfObj->Read(prefix + _T("key0"), &k0, 0);
 		pConfObj->Read(prefix + _T("key1"), &k1, 0);
@@ -603,6 +1027,7 @@ void CExpressionManager::ReadProfileData(wxConfigBase* pConfObj)
 
 		ExpressionRule r;
 		r.expression = (EExpressionType)exprVal;
+		r.customName = customName;
 		r.keyCount = (unsigned int)keyCountVal;
 		r.keys[0] = KeyboardCode((int)k0);
 		r.keys[1] = KeyboardCode((int)k1);
