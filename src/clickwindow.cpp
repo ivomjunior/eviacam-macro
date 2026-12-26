@@ -34,6 +34,7 @@
 #include "wxappbar.h"
 #include "clickwindow.h"
 #include "clickwindowcontroller.h"
+#include "eviacamapp.h"
 
 /*!
  * CClickWindow event table definition
