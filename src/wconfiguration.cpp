@@ -50,6 +50,7 @@
 #include "wfaceenrolldialog.h"
 #include "wmotiontraindialog.h"
 #include "wexprtraindialog.h"
+#include "wsamplereviewdialog.h"
 #include "expressionmanager.h"
 
 ////@begin XPM images
@@ -149,6 +150,7 @@ BEGIN_EVENT_TABLE( WConfiguration, wxDialog )
     EVT_CHECKBOX( ID_CHECKBOX_AUTO_LOCATE_FACE, WConfiguration::OnCheckboxAutoLocateFaceClick )
     EVT_CHECKBOX( ID_CHECKBOX_ONLY_MY_FACE, WConfiguration::OnCheckboxOnlyMyFaceClick )
     EVT_BUTTON( ID_BUTTON_ENROLL_FACE, WConfiguration::OnButtonEnrollFaceClick )
+    EVT_BUTTON( ID_BUTTON_VIEW_FACE_SAMPLES, WConfiguration::OnButtonViewFaceSamplesClick )
     EVT_BUTTON( ID_BUTTON_CLEAR_FACE, WConfiguration::OnButtonClearFaceClick )
     EVT_CHOICE( ID_CHOICE4, WConfiguration::OnChoCpuUsageSelected )
     EVT_CHECKBOX( ID_CHECKBOX_ENABLE_WHEN_FACE_DETECTED, WConfiguration::OnCheckboxEnableWhenFaceDetectedClick )
@@ -331,6 +333,7 @@ void WConfiguration::Init()
     m_chkAutoLocateFace = NULL;
     m_chkOnlyMyFace = NULL;
     m_btnEnrollFace = NULL;
+    m_btnViewFaceSamples = NULL;
     m_btnClearFace = NULL;
     m_staticFaceProfileStatus = NULL;
     m_staticCpuUsage = NULL;
@@ -897,6 +900,9 @@ void WConfiguration::CreateControls()
 
     m_btnEnrollFace = new wxButton( itemStaticBoxSizer94->GetStaticBox(), ID_BUTTON_ENROLL_FACE, _("Train my face..."), wxDefaultPosition, wxDefaultSize, 0 );
     faceIdSizer->Add(m_btnEnrollFace, 0, wxALIGN_CENTER_VERTICAL|wxALL, 5);
+
+    m_btnViewFaceSamples = new wxButton( itemStaticBoxSizer94->GetStaticBox(), ID_BUTTON_VIEW_FACE_SAMPLES, _("View samples..."), wxDefaultPosition, wxDefaultSize, 0 );
+    faceIdSizer->Add(m_btnViewFaceSamples, 0, wxALIGN_CENTER_VERTICAL|wxALL, 5);
 
     m_btnClearFace = new wxButton( itemStaticBoxSizer94->GetStaticBox(), ID_BUTTON_CLEAR_FACE, _("Clear"), wxDefaultPosition, wxDefaultSize, 0 );
     faceIdSizer->Add(m_btnClearFace, 0, wxALIGN_CENTER_VERTICAL|wxALL, 5);
@@ -1629,6 +1635,7 @@ void WConfiguration::UpdateFaceIdentityUI()
 	m_chkOnlyMyFace->SetValue(vp.GetOnlyMyFace() && hasProfile);
 	m_chkOnlyMyFace->Enable(trackFace && available);
 	m_btnEnrollFace->Enable(trackFace && available);
+	if (m_btnViewFaceSamples) m_btnViewFaceSamples->Enable(available && hasProfile);
 	m_btnClearFace->Enable(available && hasProfile);
 
 	if (!available) {
@@ -1674,6 +1681,15 @@ void WConfiguration::OnButtonEnrollFaceClick( wxCommandEvent& event )
 		Changed();
 	}
 	UpdateFaceIdentityUI();
+	event.Skip(false);
+}
+
+void WConfiguration::OnButtonViewFaceSamplesClick( wxCommandEvent& event )
+{
+	WSampleReviewDialog dlg(this, WSampleReviewDialog::MODE_FACE);
+	dlg.ShowModal();
+	UpdateFaceIdentityUI();
+	Changed();
 	event.Skip(false);
 }
 
@@ -2742,26 +2758,45 @@ void WConfiguration::RebuildExpressionsUI()
 		row1->Add(new wxStaticText(m_exprScroll, wxID_ANY, _("Expression:")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 4);
 
 		wxChoice* exprChoice = new wxChoice(m_exprScroll, baseId + 0, wxDefaultPosition, wxDefaultSize);
-		int selectedExprIdx = 0;
+		int selectedExprIdx = wxNOT_FOUND;
+		bool matchedCurrent = false;
 		for (int e = 0; e < (int)EXPR_BUILTIN_COUNT; ++e) {
-			int idx = exprChoice->Append(CExpressionManager::GetExpressionName((EExpressionType)e));
-			if (rules[i].expression == (EExpressionType)e)
+			EExpressionType et = (EExpressionType)e;
+			if (em.IsBuiltinDeleted(et) || !em.IsBuiltinEnabled(et)) continue;
+			wxString key = wxString::Format(_T("B:%d"), e);
+			int idx = exprChoice->Append(CExpressionManager::GetExpressionName(et), new wxStringClientData(key));
+			if (rules[i].expression == et) {
 				selectedExprIdx = idx;
-		}
-		bool matchedCustom = false;
-		for (size_t c = 0; c < customNames.size(); ++c) {
-			wxString lbl = wxString::Format(_("Custom: %s"), customNames[c].c_str());
-			int idx = exprChoice->Append(lbl, new wxStringClientData(customNames[c]));
-			if (rules[i].expression == EXPR_CUSTOM && rules[i].customName.CmpNoCase(customNames[c]) == 0) {
-				selectedExprIdx = idx;
-				matchedCustom = true;
+				matchedCurrent = true;
 			}
 		}
-		if (rules[i].expression == EXPR_CUSTOM && !matchedCustom && !rules[i].customName.IsEmpty()) {
-			wxString lbl = wxString::Format(_("Custom: %s (missing)"), rules[i].customName.c_str());
-			selectedExprIdx = exprChoice->Append(lbl, new wxStringClientData(rules[i].customName));
+		for (size_t c = 0; c < customNames.size(); ++c) {
+			if (!em.IsCustomEnabled(customNames[c])) continue;
+			wxString lbl = wxString::Format(_("Custom: %s"), customNames[c].c_str());
+			wxString key = _T("C:") + customNames[c];
+			int idx = exprChoice->Append(lbl, new wxStringClientData(key));
+			if (rules[i].expression == EXPR_CUSTOM && rules[i].customName.CmpNoCase(customNames[c]) == 0) {
+				selectedExprIdx = idx;
+				matchedCurrent = true;
+			}
 		}
-		exprChoice->SetSelection(selectedExprIdx);
+		if (!matchedCurrent) {
+			if (rules[i].expression == EXPR_CUSTOM && !rules[i].customName.IsEmpty()) {
+				wxString lbl = wxString::Format(_("Custom: %s (missing)"), rules[i].customName.c_str());
+				wxString key = _T("C:") + rules[i].customName;
+				selectedExprIdx = exprChoice->Append(lbl, new wxStringClientData(key));
+			}
+			else if (rules[i].expression >= 0 && rules[i].expression < EXPR_BUILTIN_COUNT) {
+				wxString lbl = wxString::Format(_("%s (disabled)"),
+					CExpressionManager::GetExpressionName(rules[i].expression).c_str());
+				wxString key = wxString::Format(_T("B:%d"), (int)rules[i].expression);
+				selectedExprIdx = exprChoice->Append(lbl, new wxStringClientData(key));
+			}
+		}
+		if (selectedExprIdx != wxNOT_FOUND)
+			exprChoice->SetSelection(selectedExprIdx);
+		else if (exprChoice->GetCount() > 0)
+			exprChoice->SetSelection(0);
 		row1->Add(exprChoice, 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 6);
 		exprChoice->Connect(baseId + 0, wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(WConfiguration::OnExprTypeSelected), NULL, this);
 
@@ -2855,14 +2890,36 @@ void WConfiguration::OnCheckboxEnableExpressionsClick( wxCommandEvent& event )
 
 void WConfiguration::OnAddExprClick( wxCommandEvent& event )
 {
+	CExpressionManager& em = wxGetApp().GetController().GetVisionPipeline().GetExpressionManager();
 	ExpressionRule r;
-	r.expression = EXPR_SURPRISED;
+	bool picked = false;
+	for (int e = 0; e < (int)EXPR_BUILTIN_COUNT; ++e) {
+		if (!em.IsBuiltinDeleted((EExpressionType)e) && em.IsBuiltinEnabled((EExpressionType)e)) {
+			r.expression = (EExpressionType)e;
+			picked = true;
+			break;
+		}
+	}
+	if (!picked) {
+		std::vector<wxString> customNames = em.GetCustomExpressionNames();
+		for (size_t c = 0; c < customNames.size(); ++c) {
+			if (em.IsCustomEnabled(customNames[c])) {
+				r.expression = EXPR_CUSTOM;
+				r.customName = customNames[c];
+				picked = true;
+				break;
+			}
+		}
+	}
+	if (!picked) {
+		r.expression = EXPR_SURPRISED;
+	}
 	r.keys[0] = KeyboardCode::FromWXK(WXK_SPACE);
 	r.keyCount = 1;
 	r.mode = EXPR_MODE_TAP;
 	r.minConfidencePct = 65;
 	r.holdMs = 350;
-	wxGetApp().GetController().GetVisionPipeline().GetExpressionManager().AddRule(r);
+	em.AddRule(r);
 	RebuildExpressionsUI();
 	Changed();
 	event.Skip(false);
@@ -2881,19 +2938,28 @@ void WConfiguration::OnExprTypeSelected( wxCommandEvent& event )
 {
 	size_t idx = (size_t)((event.GetId() - FIRST_EXPR_CONTROL_ID) / EXPR_CONTROL_STRIDE);
 	int sel = event.GetSelection();
-	CExpressionManager& em = wxGetApp().GetController().GetVisionPipeline().GetExpressionManager();
-	if (sel >= 0 && sel < (int)EXPR_BUILTIN_COUNT) {
-		em.SetRuleExpression(idx, (EExpressionType)sel);
+	if (sel == wxNOT_FOUND) {
+		event.Skip(false);
+		return;
 	}
-	else if (sel >= (int)EXPR_BUILTIN_COUNT) {
-		wxChoice* choice = wxDynamicCast(event.GetEventObject(), wxChoice);
-		wxString customName;
-		if (choice) {
-			wxStringClientData* cd = dynamic_cast<wxStringClientData*>(choice->GetClientObject((unsigned int)sel));
-			if (cd) customName = cd->GetData();
-		}
-		if (!customName.IsEmpty()) {
-			em.SetRuleExpression(idx, EXPR_CUSTOM, customName);
+	CExpressionManager& em = wxGetApp().GetController().GetVisionPipeline().GetExpressionManager();
+	wxChoice* choice = wxDynamicCast(event.GetEventObject(), wxChoice);
+	if (choice) {
+		wxStringClientData* cd = dynamic_cast<wxStringClientData*>(choice->GetClientObject((unsigned int)sel));
+		if (cd) {
+			wxString data = cd->GetData();
+			if (data.StartsWith(_T("B:"))) {
+				long val = 0;
+				if (data.Mid(2).ToLong(&val) && val >= 0 && val < (long)EXPR_BUILTIN_COUNT) {
+					em.SetRuleExpression(idx, (EExpressionType)val);
+				}
+			}
+			else if (data.StartsWith(_T("C:"))) {
+				wxString customName = data.Mid(2);
+				if (!customName.IsEmpty()) {
+					em.SetRuleExpression(idx, EXPR_CUSTOM, customName);
+				}
+			}
 		}
 	}
 	Changed();

@@ -46,8 +46,11 @@ struct CustomExpression {
 	cv::Mat meanNeutral;
 	cv::Mat unitDir;
 	float targetProj;
+	bool enabled;
+	std::vector<cv::Mat> neutralSamples;
+	std::vector<cv::Mat> exprSamples;
 
-	CustomExpression() : targetProj(0.0f) {}
+	CustomExpression() : targetProj(0.0f), enabled(true) {}
 };
 
 enum EExprActionMode {
@@ -114,12 +117,37 @@ public:
 	void SetRuleConfidence(size_t index, unsigned int pct);
 	void SetRuleHoldMs(size_t index, unsigned int holdMs);
 
+	// Built-in expressions enable/delete management
+	bool IsBuiltinEnabled(EExpressionType expr) const;
+	bool IsBuiltinDeleted(EExpressionType expr) const;
+	void SetBuiltinEnabled(EExpressionType expr, bool enabled);
+	void DeleteBuiltinExpression(EExpressionType expr);
+	void RestoreBuiltinExpressions();
+	bool HasDeletedBuiltins() const;
+
 	// Custom trained expressions
 	void SetCustomStoragePath(const std::string& path);
+	void SetCustomSamplesBaseDir(const wxString& baseDir);
+	wxString GetCustomSampleThumbPath(const wxString& name, bool isNeutral, size_t index) const;
 	bool LoadCustomExpressions(const std::string& path);
 	bool SaveCustomExpressions() const;
 	std::vector<wxString> GetCustomExpressionNames() const;
+	bool IsCustomEnabled(const wxString& name) const;
+	void SetCustomEnabled(const wxString& name, bool enabled);
+	bool GetCustomSampleCounts(const wxString& name, int& neutralCountOut, int& exprCountOut) const;
 	bool DeleteCustomExpression(const wxString& name);
+
+	bool ExtractFeatureFromFrame(const cv::Mat& bgrImage, const DetectedFace& face, cv::Mat& featOut);
+	bool CommitCustomExpressionSamples(const wxString& name,
+		const std::vector<cv::Mat>& neutralFeats, const std::vector<cv::Mat>& neutralThumbs,
+		const std::vector<cv::Mat>& exprFeats, const std::vector<cv::Mat>& exprThumbs);
+	bool ReplaceCustomExpressionSamples(const wxString& name,
+		const std::vector<size_t>& neutralIndices,
+		const std::vector<cv::Mat>& newNeutralFeats,
+		const std::vector<cv::Mat>& newNeutralThumbs,
+		const std::vector<size_t>& exprIndices,
+		const std::vector<cv::Mat>& newExprFeats,
+		const std::vector<cv::Mat>& newExprThumbs);
 
 	bool StartCustomTraining(const wxString& name);
 	void CancelCustomTraining();
@@ -156,8 +184,13 @@ private:
 
 	std::vector<ExpressionRule> m_rules;
 
+	// Built-in expression flags
+	bool m_builtinEnabled[EXPR_BUILTIN_COUNT];
+	bool m_builtinDeleted[EXPR_BUILTIN_COUNT];
+
 	// Custom trained expressions storage
 	std::string m_customStoragePath;
+	wxString m_customSamplesBaseDir;
 	std::vector<CustomExpression> m_customExpressions;
 
 	// Custom expression training state

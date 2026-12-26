@@ -9,6 +9,7 @@
 //  (at your option) any later version.
 /////////////////////////////////////////////////////////////////////////////
 #include "expressionmanager.h"
+#include "sampleutils.h"
 #include "timeutil.h"
 #include "simplelog.h"
 
@@ -62,6 +63,69 @@ static std::vector<KeyboardCode> CollectKeys(const ExpressionRule& r)
 	return out;
 }
 
+static int ExprTypeFromFerIndex(int ferIdx)
+{
+	for (int e = 0; e < (int)EXPR_BUILTIN_COUNT; ++e) {
+		if (kFerIndexForExpr[e] == ferIdx) return e;
+	}
+	return -1;
+}
+
+static cv::Mat StackRowMats(const std::vector<cv::Mat>& rows)
+{
+	if (rows.empty()) return cv::Mat();
+	int cols = rows[0].cols;
+	cv::Mat stacked((int)rows.size(), cols, CV_32F);
+	for (size_t i = 0; i < rows.size(); ++i) {
+		if (rows[i].rows == 1 && rows[i].cols == cols) {
+			cv::Mat r;
+			rows[i].convertTo(r, CV_32F);
+			r.copyTo(stacked.row((int)i));
+		}
+	}
+	return stacked;
+}
+
+static std::vector<cv::Mat> UnstackRowMats(const cv::Mat& stacked)
+{
+	std::vector<cv::Mat> out;
+	if (stacked.empty() || stacked.cols != kFeatureDim) return out;
+	cv::Mat f;
+	stacked.convertTo(f, CV_32F);
+	out.reserve((size_t)f.rows);
+	for (int i = 0; i < f.rows; ++i) {
+		out.push_back(f.row(i).clone());
+	}
+	return out;
+}
+
+static bool ComputeModelFromSamples(const std::vector<cv::Mat>& neutralFeats,
+	const std::vector<cv::Mat>& exprFeats,
+	cv::Mat& meanNeutralOut, cv::Mat& unitDirOut, float& targetProjOut)
+{
+	if (neutralFeats.empty() || exprFeats.empty()) return false;
+	cv::Mat meanNeutral = cv::Mat::zeros(1, kFeatureDim, CV_32F);
+	for (size_t i = 0; i < neutralFeats.size(); ++i) {
+		meanNeutral += neutralFeats[i];
+	}
+	meanNeutral /= (float)neutralFeats.size();
+
+	cv::Mat meanExpr = cv::Mat::zeros(1, kFeatureDim, CV_32F);
+	for (size_t i = 0; i < exprFeats.size(); ++i) {
+		meanExpr += exprFeats[i];
+	}
+	meanExpr /= (float)exprFeats.size();
+
+	cv::Mat delta = meanExpr - meanNeutral;
+	float targetProj = (float)cv::norm(delta);
+	if (targetProj < 0.05f) return false;
+
+	meanNeutralOut = meanNeutral;
+	unitDirOut = delta / targetProj;
+	targetProjOut = targetProj;
+	return true;
+}
+
 CExpressionManager::CExpressionManager()
 	: m_hasModel(false)
 	, m_enabled(false)
@@ -76,6 +140,10 @@ CExpressionManager::CExpressionManager()
 	, m_liveTiltDeg(0.0f)
 	, m_liveValid(false)
 {
+	for (int i = 0; i < (int)EXPR_BUILTIN_COUNT; ++i) {
+		m_builtinEnabled[i] = true;
+		m_builtinDeleted[i] = false;
+	}
 }
 
 CExpressionManager::~CExpressionManager()
@@ -338,10 +406,109 @@ void CExpressionManager::DispatchComboAsync(const std::vector<KeyboardCode>& key
 	});
 }
 
+bool CExpressionManager::IsBuiltinEnabled(EExpressionType expr) const
+{
+	if (expr < 0 || expr >= EXPR_BUILTIN_COUNT) return false;
+	wxCriticalSectionLocker lock(m_cs);
+	return m_builtinEnabled[expr] && !m_builtinDeleted[expr];
+}
+
+bool CExpressionManager::IsBuiltinDeleted(EExpressionType expr) const
+{
+	if (expr < 0 || expr >= EXPR_BUILTIN_COUNT) return true;
+	wxCriticalSectionLocker lock(m_cs);
+	return m_builtinDeleted[expr];
+}
+
+void CExpressionManager::SetBuiltinEnabled(EExpressionType expr, bool enabled)
+{
+	if (expr < 0 || expr >= EXPR_BUILTIN_COUNT) return;
+	std::vector< std::vector<KeyboardCode> > toRelease;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		if (m_builtinDeleted[expr]) return;
+		m_builtinEnabled[expr] = enabled;
+		if (!enabled) {
+			for (size_t i = 0; i < m_rules.size(); ++i) {
+				if (m_rules[i].expression == expr) {
+					std::vector<KeyboardCode> keys;
+					ReleaseRuleLocked(m_rules[i], keys);
+					if (!keys.empty()) toRelease.push_back(keys);
+				}
+			}
+		}
+		SaveCustomExpressionsLocked();
+	}
+	for (size_t i = 0; i < toRelease.size(); ++i) {
+		DispatchComboAsync(toRelease[i], false, false);
+	}
+}
+
+void CExpressionManager::DeleteBuiltinExpression(EExpressionType expr)
+{
+	if (expr < 0 || expr >= EXPR_BUILTIN_COUNT) return;
+	std::vector< std::vector<KeyboardCode> > toRelease;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		m_builtinDeleted[expr] = true;
+		m_builtinEnabled[expr] = false;
+		for (size_t i = 0; i < m_rules.size(); ++i) {
+			if (m_rules[i].expression == expr) {
+				std::vector<KeyboardCode> keys;
+				ReleaseRuleLocked(m_rules[i], keys);
+				if (!keys.empty()) toRelease.push_back(keys);
+			}
+		}
+		SaveCustomExpressionsLocked();
+	}
+	for (size_t i = 0; i < toRelease.size(); ++i) {
+		DispatchComboAsync(toRelease[i], false, false);
+	}
+}
+
+void CExpressionManager::RestoreBuiltinExpressions()
+{
+	wxCriticalSectionLocker lock(m_cs);
+	for (int i = 0; i < (int)EXPR_BUILTIN_COUNT; ++i) {
+		m_builtinDeleted[i] = false;
+		m_builtinEnabled[i] = true;
+	}
+	SaveCustomExpressionsLocked();
+}
+
+bool CExpressionManager::HasDeletedBuiltins() const
+{
+	wxCriticalSectionLocker lock(m_cs);
+	for (int i = 0; i < (int)EXPR_BUILTIN_COUNT; ++i) {
+		if (m_builtinDeleted[i]) return true;
+	}
+	return false;
+}
+
 void CExpressionManager::SetCustomStoragePath(const std::string& path)
 {
 	wxCriticalSectionLocker lock(m_cs);
 	m_customStoragePath = path;
+}
+
+void CExpressionManager::SetCustomSamplesBaseDir(const wxString& baseDir)
+{
+	wxCriticalSectionLocker lock(m_cs);
+	m_customSamplesBaseDir = baseDir;
+}
+
+wxString CExpressionManager::GetCustomSampleThumbPath(const wxString& name, bool isNeutral, size_t index) const
+{
+	wxString baseDir;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		baseDir = m_customSamplesBaseDir;
+	}
+	if (baseDir.IsEmpty() || name.IsEmpty()) return wxString();
+	wxString sub = sampleutils::MakeSafeExprDirName(name);
+	wxString sep = wxFileName::GetPathSeparator();
+	wxString fileName = wxString::Format(isNeutral ? _T("neutral_%02lu.png") : _T("expr_%02lu.png"), (unsigned long)index);
+	return baseDir + sep + sub + sep + fileName;
 }
 
 bool CExpressionManager::LoadCustomExpressions(const std::string& path)
@@ -360,35 +527,70 @@ bool CExpressionManager::LoadCustomExpressions(const std::string& path)
 		cv::FileStorage fs(path, cv::FileStorage::READ);
 		if (!fs.isOpened()) return false;
 
-		cv::FileNode listNode = fs["expressions"];
-		if (listNode.type() != cv::FileNode::SEQ) return false;
+		bool bEnabled[EXPR_BUILTIN_COUNT];
+		bool bDeleted[EXPR_BUILTIN_COUNT];
+		for (int i = 0; i < (int)EXPR_BUILTIN_COUNT; ++i) {
+			bEnabled[i] = true;
+			bDeleted[i] = false;
+		}
+		cv::FileNode bEnNode = fs["builtinEnabled"];
+		if (bEnNode.type() == cv::FileNode::SEQ) {
+			int idx = 0;
+			for (cv::FileNodeIterator it = bEnNode.begin(); it != bEnNode.end() && idx < (int)EXPR_BUILTIN_COUNT; ++it, ++idx) {
+				bEnabled[idx] = ((int)(*it) != 0);
+			}
+		}
+		cv::FileNode bDelNode = fs["builtinDeleted"];
+		if (bDelNode.type() == cv::FileNode::SEQ) {
+			int idx = 0;
+			for (cv::FileNodeIterator it = bDelNode.begin(); it != bDelNode.end() && idx < (int)EXPR_BUILTIN_COUNT; ++it, ++idx) {
+				bDeleted[idx] = ((int)(*it) != 0);
+			}
+		}
 
 		std::vector<CustomExpression> loaded;
-		for (cv::FileNodeIterator it = listNode.begin(); it != listNode.end(); ++it) {
-			std::string nameUtf8;
-			cv::Mat meanNeutral, unitDir;
-			float targetProj = 0.0f;
-			(*it)["name"] >> nameUtf8;
-			(*it)["meanNeutral"] >> meanNeutral;
-			(*it)["unitDir"] >> unitDir;
-			(*it)["targetProj"] >> targetProj;
+		cv::FileNode listNode = fs["expressions"];
+		if (listNode.type() == cv::FileNode::SEQ) {
+			for (cv::FileNodeIterator it = listNode.begin(); it != listNode.end(); ++it) {
+				std::string nameUtf8;
+				cv::Mat meanNeutral, unitDir, neutralStacked, exprStacked;
+				float targetProj = 0.0f;
+				int enabledVal = 1;
+				(*it)["name"] >> nameUtf8;
+				(*it)["meanNeutral"] >> meanNeutral;
+				(*it)["unitDir"] >> unitDir;
+				(*it)["targetProj"] >> targetProj;
+				if (!(*it)["enabled"].empty())
+					(*it)["enabled"] >> enabledVal;
+				if (!(*it)["neutralSamples"].empty())
+					(*it)["neutralSamples"] >> neutralStacked;
+				if (!(*it)["exprSamples"].empty())
+					(*it)["exprSamples"] >> exprStacked;
 
-			if (nameUtf8.empty() || meanNeutral.empty() || unitDir.empty() ||
-				meanNeutral.cols != kFeatureDim || unitDir.cols != kFeatureDim ||
-				meanNeutral.rows != 1 || unitDir.rows != 1 ||
-				targetProj <= 1e-5f) {
-				continue;
+				if (nameUtf8.empty() || meanNeutral.empty() || unitDir.empty() ||
+					meanNeutral.cols != kFeatureDim || unitDir.cols != kFeatureDim ||
+					meanNeutral.rows != 1 || unitDir.rows != 1 ||
+					targetProj <= 1e-5f) {
+					continue;
+				}
+
+				CustomExpression ce;
+				ce.name = wxString::FromUTF8(nameUtf8.c_str());
+				meanNeutral.convertTo(ce.meanNeutral, CV_32F);
+				unitDir.convertTo(ce.unitDir, CV_32F);
+				ce.targetProj = targetProj;
+				ce.enabled = (enabledVal != 0);
+				ce.neutralSamples = UnstackRowMats(neutralStacked);
+				ce.exprSamples = UnstackRowMats(exprStacked);
+				loaded.push_back(ce);
 			}
-
-			CustomExpression ce;
-			ce.name = wxString::FromUTF8(nameUtf8.c_str());
-			meanNeutral.convertTo(ce.meanNeutral, CV_32F);
-			unitDir.convertTo(ce.unitDir, CV_32F);
-			ce.targetProj = targetProj;
-			loaded.push_back(ce);
 		}
 
 		wxCriticalSectionLocker lock(m_cs);
+		for (int i = 0; i < (int)EXPR_BUILTIN_COUNT; ++i) {
+			m_builtinEnabled[i] = bEnabled[i];
+			m_builtinDeleted[i] = bDeleted[i];
+		}
 		m_customExpressions = loaded;
 		SLOG_INFO("Loaded %lu custom expressions from %s", (unsigned long)loaded.size(), path.c_str());
 		return true;
@@ -413,15 +615,32 @@ bool CExpressionManager::SaveCustomExpressionsLocked() const
 		cv::FileStorage fs(m_customStoragePath, cv::FileStorage::WRITE);
 		if (!fs.isOpened()) return false;
 
+		fs << "builtinEnabled" << "[";
+		for (int i = 0; i < (int)EXPR_BUILTIN_COUNT; ++i) {
+			fs << (m_builtinEnabled[i] ? 1 : 0);
+		}
+		fs << "]";
+
+		fs << "builtinDeleted" << "[";
+		for (int i = 0; i < (int)EXPR_BUILTIN_COUNT; ++i) {
+			fs << (m_builtinDeleted[i] ? 1 : 0);
+		}
+		fs << "]";
+
 		fs << "expressions" << "[";
 		for (size_t i = 0; i < m_customExpressions.size(); ++i) {
 			const CustomExpression& ce = m_customExpressions[i];
 			std::string nameUtf8(ce.name.mb_str(wxConvUTF8));
 			fs << "{";
 			fs << "name" << nameUtf8;
+			fs << "enabled" << (ce.enabled ? 1 : 0);
 			fs << "meanNeutral" << ce.meanNeutral;
 			fs << "unitDir" << ce.unitDir;
 			fs << "targetProj" << ce.targetProj;
+			if (!ce.neutralSamples.empty())
+				fs << "neutralSamples" << StackRowMats(ce.neutralSamples);
+			if (!ce.exprSamples.empty())
+				fs << "exprSamples" << StackRowMats(ce.exprSamples);
 			fs << "}";
 		}
 		fs << "]";
@@ -451,10 +670,191 @@ std::vector<wxString> CExpressionManager::GetCustomExpressionNames() const
 	return names;
 }
 
+bool CExpressionManager::IsCustomEnabled(const wxString& name) const
+{
+	wxCriticalSectionLocker lock(m_cs);
+	for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+		if (m_customExpressions[i].name.CmpNoCase(name) == 0) {
+			return m_customExpressions[i].enabled;
+		}
+	}
+	return false;
+}
+
+void CExpressionManager::SetCustomEnabled(const wxString& name, bool enabled)
+{
+	std::vector< std::vector<KeyboardCode> > toRelease;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+			if (m_customExpressions[i].name.CmpNoCase(name) == 0) {
+				m_customExpressions[i].enabled = enabled;
+				if (!enabled) {
+					for (size_t r = 0; r < m_rules.size(); ++r) {
+						if (m_rules[r].expression == EXPR_CUSTOM && m_rules[r].customName.CmpNoCase(name) == 0) {
+							std::vector<KeyboardCode> keys;
+							ReleaseRuleLocked(m_rules[r], keys);
+							if (!keys.empty()) toRelease.push_back(keys);
+						}
+					}
+				}
+				SaveCustomExpressionsLocked();
+				break;
+			}
+		}
+	}
+	for (size_t i = 0; i < toRelease.size(); ++i) {
+		DispatchComboAsync(toRelease[i], false, false);
+	}
+}
+
+bool CExpressionManager::GetCustomSampleCounts(const wxString& name, int& neutralCountOut, int& exprCountOut) const
+{
+	neutralCountOut = 0;
+	exprCountOut = 0;
+	wxCriticalSectionLocker lock(m_cs);
+	for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+		if (m_customExpressions[i].name.CmpNoCase(name) == 0) {
+			neutralCountOut = (int)m_customExpressions[i].neutralSamples.size();
+			exprCountOut = (int)m_customExpressions[i].exprSamples.size();
+			return true;
+		}
+	}
+	return false;
+}
+
+bool CExpressionManager::ExtractFeatureFromFrame(const cv::Mat& bgrImage, const DetectedFace& face, cv::Mat& featOut)
+{
+	float probs[7] = { 0.0f };
+	bool ferValid = false;
+	float tiltDeg = 0.0f;
+	return ExtractFeatureVector(bgrImage, face, featOut, probs, ferValid, tiltDeg);
+}
+
+bool CExpressionManager::CommitCustomExpressionSamples(const wxString& name,
+	const std::vector<cv::Mat>& neutralFeats, const std::vector<cv::Mat>& neutralThumbs,
+	const std::vector<cv::Mat>& exprFeats, const std::vector<cv::Mat>& exprThumbs)
+{
+	wxString trimmed = name;
+	trimmed.Trim(true).Trim(false);
+	if (trimmed.IsEmpty() || neutralFeats.empty() || exprFeats.empty()) return false;
+
+	cv::Mat meanNeutral, unitDir;
+	float targetProj = 0.0f;
+	if (!ComputeModelFromSamples(neutralFeats, exprFeats, meanNeutral, unitDir, targetProj))
+		return false;
+
+	wxString sampleDir;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		CustomExpression ce;
+		ce.name = trimmed;
+		ce.meanNeutral = meanNeutral;
+		ce.unitDir = unitDir;
+		ce.targetProj = targetProj;
+		ce.enabled = true;
+		for (size_t i = 0; i < neutralFeats.size(); ++i) ce.neutralSamples.push_back(neutralFeats[i].clone());
+		for (size_t i = 0; i < exprFeats.size(); ++i) ce.exprSamples.push_back(exprFeats[i].clone());
+
+		bool replaced = false;
+		for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+			if (m_customExpressions[i].name.CmpNoCase(ce.name) == 0) {
+				m_customExpressions[i] = ce;
+				replaced = true;
+				break;
+			}
+		}
+		if (!replaced) {
+			m_customExpressions.push_back(ce);
+		}
+		SaveCustomExpressionsLocked();
+		if (!m_customSamplesBaseDir.IsEmpty()) {
+			sampleDir = m_customSamplesBaseDir + wxFileName::GetPathSeparator() + sampleutils::MakeSafeExprDirName(trimmed);
+		}
+	}
+
+	if (!sampleDir.IsEmpty()) {
+		sampleutils::DeleteAllPngsInDir(sampleDir);
+		for (size_t i = 0; i < neutralThumbs.size(); ++i) {
+			if (!neutralThumbs[i].empty()) {
+				sampleutils::SaveBgrMatPng(neutralThumbs[i], GetCustomSampleThumbPath(trimmed, true, i));
+			}
+		}
+		for (size_t i = 0; i < exprThumbs.size(); ++i) {
+			if (!exprThumbs[i].empty()) {
+				sampleutils::SaveBgrMatPng(exprThumbs[i], GetCustomSampleThumbPath(trimmed, false, i));
+			}
+		}
+	}
+	return true;
+}
+
+bool CExpressionManager::ReplaceCustomExpressionSamples(const wxString& name,
+	const std::vector<size_t>& neutralIndices,
+	const std::vector<cv::Mat>& newNeutralFeats,
+	const std::vector<cv::Mat>& newNeutralThumbs,
+	const std::vector<size_t>& exprIndices,
+	const std::vector<cv::Mat>& newExprFeats,
+	const std::vector<cv::Mat>& newExprThumbs)
+{
+	if (neutralIndices.size() != newNeutralFeats.size() || exprIndices.size() != newExprFeats.size())
+		return false;
+
+	bool ok = false;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		for (size_t i = 0; i < m_customExpressions.size(); ++i) {
+			if (m_customExpressions[i].name.CmpNoCase(name) != 0) continue;
+
+			std::vector<cv::Mat> nCopy = m_customExpressions[i].neutralSamples;
+			std::vector<cv::Mat> eCopy = m_customExpressions[i].exprSamples;
+			for (size_t k = 0; k < neutralIndices.size(); ++k) {
+				if (neutralIndices[k] < nCopy.size() && !newNeutralFeats[k].empty()) {
+					nCopy[neutralIndices[k]] = newNeutralFeats[k].clone();
+				}
+			}
+			for (size_t k = 0; k < exprIndices.size(); ++k) {
+				if (exprIndices[k] < eCopy.size() && !newExprFeats[k].empty()) {
+					eCopy[exprIndices[k]] = newExprFeats[k].clone();
+				}
+			}
+
+			cv::Mat meanNeutral, unitDir;
+			float targetProj = 0.0f;
+			if (!ComputeModelFromSamples(nCopy, eCopy, meanNeutral, unitDir, targetProj))
+				return false;
+
+			m_customExpressions[i].neutralSamples = nCopy;
+			m_customExpressions[i].exprSamples = eCopy;
+			m_customExpressions[i].meanNeutral = meanNeutral;
+			m_customExpressions[i].unitDir = unitDir;
+			m_customExpressions[i].targetProj = targetProj;
+			SaveCustomExpressionsLocked();
+			ok = true;
+			break;
+		}
+	}
+
+	if (ok) {
+		for (size_t k = 0; k < neutralIndices.size() && k < newNeutralThumbs.size(); ++k) {
+			if (!newNeutralThumbs[k].empty()) {
+				sampleutils::SaveBgrMatPng(newNeutralThumbs[k], GetCustomSampleThumbPath(name, true, neutralIndices[k]));
+			}
+		}
+		for (size_t k = 0; k < exprIndices.size() && k < newExprThumbs.size(); ++k) {
+			if (!newExprThumbs[k].empty()) {
+				sampleutils::SaveBgrMatPng(newExprThumbs[k], GetCustomSampleThumbPath(name, false, exprIndices[k]));
+			}
+		}
+	}
+	return ok;
+}
+
 bool CExpressionManager::DeleteCustomExpression(const wxString& name)
 {
 	std::vector< std::vector<KeyboardCode> > toRelease;
 	bool removed = false;
+	wxString sampleDir;
 	{
 		wxCriticalSectionLocker lock(m_cs);
 		for (size_t i = 0; i < m_customExpressions.size(); ++i) {
@@ -473,7 +873,13 @@ bool CExpressionManager::DeleteCustomExpression(const wxString& name)
 				}
 			}
 			SaveCustomExpressionsLocked();
+			if (!m_customSamplesBaseDir.IsEmpty()) {
+				sampleDir = m_customSamplesBaseDir + wxFileName::GetPathSeparator() + sampleutils::MakeSafeExprDirName(name);
+			}
 		}
+	}
+	if (!sampleDir.IsEmpty()) {
+		sampleutils::DeleteAllPngsInDir(sampleDir);
 	}
 	for (size_t i = 0; i < toRelease.size(); ++i) {
 		DispatchComboAsync(toRelease[i], false, false);
@@ -804,12 +1210,13 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 	{
 		wxCriticalSectionLocker lock(m_cs);
 
-		// Score all custom expressions
+		// Score all enabled custom expressions
 		std::vector<float> customScores(m_customExpressions.size(), 0.0f);
 		wxString bestCustomName;
 		float bestCustomScore = 0.0f;
 		for (size_t c = 0; c < m_customExpressions.size(); ++c) {
 			const CustomExpression& ce = m_customExpressions[c];
+			if (!ce.enabled) continue;
 			if (ce.targetProj <= 1e-5f || ce.meanNeutral.cols != feat.cols || ce.unitDir.cols != feat.cols)
 				continue;
 			cv::Mat diff = feat - ce.meanNeutral;
@@ -830,15 +1237,30 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 			}
 		}
 
+		// Determine best active built-in FER expression (skipping disabled/deleted ones)
+		int bestActiveFerIdx = 4; // neutral
+		float bestActiveFerProb = 0.0f;
+		if (ferValid) {
+			for (int fi = 0; fi < 7; ++fi) {
+				int exprType = ExprTypeFromFerIndex(fi);
+				if (exprType >= 0 && (m_builtinDeleted[exprType] || !m_builtinEnabled[exprType]))
+					continue;
+				if (probs[fi] > bestActiveFerProb) {
+					bestActiveFerProb = probs[fi];
+					bestActiveFerIdx = fi;
+				}
+			}
+		}
+
 		m_liveValid = true;
 		m_liveTiltDeg = tiltDeg;
-		if (bestCustomScore >= 0.45f && (!ferValid || bestIdx == 4 || bestCustomScore >= bestProb)) {
+		if (bestCustomScore >= 0.45f && (!ferValid || bestActiveFerIdx == 4 || bestCustomScore >= bestActiveFerProb)) {
 			m_liveLabel = bestCustomName;
 			m_liveConfPct = (int)(bestCustomScore * 100.0f + 0.5f);
 		}
-		else if (ferValid) {
-			m_liveLabel = wxString::FromUTF8(kFerNames[bestIdx]);
-			m_liveConfPct = (int)(bestProb * 100.0f + 0.5f);
+		else if (ferValid && bestActiveFerProb > 0.0f) {
+			m_liveLabel = wxString::FromUTF8(kFerNames[bestActiveFerIdx]);
+			m_liveConfPct = (int)(bestActiveFerProb * 100.0f + 0.5f);
 		}
 		else {
 			m_liveLabel = _T("-");
@@ -852,11 +1274,15 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 			if (r.expression == EXPR_CUSTOM) {
 				float thresh = (float)r.minConfidencePct / 100.0f;
 				for (size_t c = 0; c < m_customExpressions.size(); ++c) {
-					if (m_customExpressions[c].name.CmpNoCase(r.customName) == 0) {
+					if (m_customExpressions[c].enabled && m_customExpressions[c].name.CmpNoCase(r.customName) == 0) {
 						detected = (customScores[c] >= thresh);
 						break;
 					}
 				}
+			}
+			else if (r.expression >= 0 && r.expression < EXPR_BUILTIN_COUNT &&
+				(!m_builtinEnabled[r.expression] || m_builtinDeleted[r.expression])) {
+				detected = false;
 			}
 			else if (r.expression == EXPR_TILT_LEFT) {
 				float minDeg = 10.0f + ((float)r.minConfidencePct - 50.0f) * 0.25f;

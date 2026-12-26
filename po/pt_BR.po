@@ -1470,9 +1470,9 @@ msgstr "Iniciar treinamento"
 msgid "Type a name and click 'Start training' when ready."
 msgstr "Digite um nome e clique em 'Iniciar treinamento' quando estiver pronto."
 
-#: ../src/wexprtraindialog.cpp:74
-msgid "Saved custom expressions"
-msgstr "Expressões personalizadas salvas"
+#: ../src/wexprtraindialog.cpp:118
+msgid "Saved expressions"
+msgstr "Expressões salvas"
 
 #: ../src/wexprtraindialog.cpp:78
 msgid "Delete selected"
@@ -1524,6 +1524,156 @@ msgstr "Capturando amostras da expressão..."
 #, c-format
 msgid "Step 2/2: HOLD the expression '%s'!"
 msgstr "Passo 2/2: SEGURE a expressão '%s'!"
+
+#: ../src/sampleutils.cpp:144
+msgid "Front"
+msgstr "Frente"
+
+#: ../src/sampleutils.cpp:147
+msgid "Up"
+msgstr "Cima"
+
+#: ../src/sampleutils.cpp:148
+msgid "Down"
+msgstr "Baixo"
+
+#: ../src/sampleutils.cpp:277
+msgid "Waiting for camera..."
+msgstr "Aguardando câmera..."
+
+#: ../src/wsamplereviewdialog.cpp:109
+#, c-format
+msgid "Get ready... %d"
+msgstr "Prepare-se... %d"
+
+#: ../src/wsamplereviewdialog.cpp:230
+#, c-format
+msgid "Photo %d of %d..."
+msgstr "Foto %d de %d..."
+
+#: ../src/wsamplereviewdialog.cpp:211
+msgid "Face not detected - look at camera"
+msgstr "Rosto não detectado — olhe para a câmera"
+
+#: ../src/wsamplereviewdialog.cpp:265
+msgid "Face Profile Samples"
+msgstr "Amostras do Perfil Facial"
+
+#: ../src/wsamplereviewdialog.cpp:266
+#, c-format
+msgid "Samples - %s"
+msgstr "Amostras - %s"
+
+#: ../src/wsamplereviewdialog.cpp:284
+msgid "Select the photos you want to replace and click 'Retake selected photos'."
+msgstr "Selecione as fotos que deseja trocar e clique em 'Refazer fotos selecionadas'."
+
+#: ../src/wsamplereviewdialog.cpp:296
+msgid "Select all"
+msgstr "Selecionar todas"
+
+#: ../src/wsamplereviewdialog.cpp:298
+msgid "Unselect all"
+msgstr "Desmarcar todas"
+
+#: ../src/wsamplereviewdialog.cpp:301
+msgid "Retake selected photos"
+msgstr "Refazer fotos selecionadas"
+
+#: ../src/wsamplereviewdialog.cpp:340
+msgid "No face samples saved yet."
+msgstr "Nenhuma amostra do rosto salva ainda."
+
+#: ../src/wsamplereviewdialog.cpp:375
+msgid "This expression was trained before photo storage was added. Train it again to save photos."
+msgstr "Esta expressão foi treinada antes de salvar fotos. Treine novamente para visualizar as amostras."
+
+#: ../src/wsamplereviewdialog.cpp:385
+#, c-format
+msgid "Neutral #%d"
+msgstr "Neutro #%d"
+
+#: ../src/wsamplereviewdialog.cpp:414
+#, c-format
+msgid "Expression #%d"
+msgstr "Expressão #%d"
+
+#: ../src/wsamplereviewdialog.cpp:477
+msgid "Keep your face NEUTRAL and still"
+msgstr "Mantenha o rosto NEUTRO e parado"
+
+#: ../src/wsamplereviewdialog.cpp:480
+#, c-format
+msgid "HOLD the expression '%s'!"
+msgstr "SEGURE a expressão '%s'!"
+
+#: ../src/wsamplereviewdialog.cpp:488
+msgid "Retake Face Samples"
+msgstr "Refazer Amostras do Rosto"
+
+#: ../src/wsamplereviewdialog.cpp:489
+#, c-format
+msgid "Retake Samples - %s"
+msgstr "Refazer Amostras - %s"
+
+#: ../src/wsamplereviewdialog.cpp:503
+#, c-format
+msgid "Replaced %lu photo(s) successfully."
+msgstr "%lu foto(s) substituída(s) com sucesso."
+
+#: ../src/wsamplereviewdialog.cpp:524
+msgid "Could not update: not enough contrast from neutral face."
+msgstr "Não foi possível atualizar: pouca diferença em relação ao rosto neutro."
+
+#: ../src/wfaceenrolldialog.cpp:58
+msgid ""
+"Click 'Start training' to capture 15 photos (5 poses, 1 photo per second).\n"
+"A 3-second countdown starts before each pose."
+msgstr ""
+"Clique em 'Iniciar treinamento' para tirar 15 fotos (5 posições, 1 foto por segundo).\n"
+"Um cronômetro de 3 segundos inicia antes de cada posição."
+
+#: ../src/wfaceenrolldialog.cpp:64
+msgid "Click 'Start training' when ready."
+msgstr "Clique em 'Iniciar treinamento' quando estiver pronto."
+
+#: ../src/wfaceenrolldialog.cpp:91
+msgid "View samples..."
+msgstr "Ver amostras..."
+
+#: ../src/wfaceenrolldialog.cpp:277
+msgid "Train again"
+msgstr "Treinar novamente"
+
+#: ../src/wfaceenrolldialog.cpp:280
+msgid "Face profile trained!"
+msgstr "Perfil facial treinado!"
+
+#: ../src/wfaceenrolldialog.cpp:281
+#, c-format
+msgid "%d samples saved. Click 'View samples...' to review or retake."
+msgstr "%d amostras salvas. Clique em 'Ver amostras...' para revisar ou refazer fotos."
+
+#: ../src/wexprtraindialog.cpp:99
+msgid "Captured samples"
+msgstr "Amostras capturadas"
+
+#: ../src/wexprtraindialog.cpp:131
+msgid "Restore defaults"
+msgstr "Restaurar padrões"
+
+#: ../src/wexprtraindialog.cpp:240
+msgid "Delete"
+msgstr "Excluir"
+
+#: ../src/wexprtraindialog.cpp:265
+msgid "View samples"
+msgstr "Ver amostras"
+
+#: ../src/wconfiguration.cpp:2756
+#, c-format
+msgid "%s (disabled)"
+msgstr "%s (desativada)"
 
 #: ../src/wconfiguration.cpp:758
 msgid "Expressions"

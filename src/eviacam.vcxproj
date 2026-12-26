@@ -482,6 +482,8 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClCompile Include="macroicon.cpp" />
     <ClCompile Include="macromanager.cpp" />
     <ClCompile Include="faceidentity.cpp" />
+    <ClCompile Include="sampleutils.cpp" />
+    <ClCompile Include="wsamplereviewdialog.cpp" />
     <ClCompile Include="wfaceenrolldialog.cpp" />
     <ClCompile Include="expressionmanager.cpp" />
     <ClCompile Include="wexprtraindialog.cpp" />
@@ -522,6 +524,8 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClInclude Include="macroicon.h" />
     <ClInclude Include="macromanager.h" />
     <ClInclude Include="faceidentity.h" />
+    <ClInclude Include="sampleutils.h" />
+    <ClInclude Include="wsamplereviewdialog.h" />
     <ClInclude Include="wfaceenrolldialog.h" />
     <ClInclude Include="expressionmanager.h" />
     <ClInclude Include="wexprtraindialog.h" />

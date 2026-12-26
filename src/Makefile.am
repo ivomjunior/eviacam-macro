@@ -26,6 +26,8 @@ noinst_HEADERS = wgetkey.h \
 	macromanager.h \
 	macroicon.h \
 	faceidentity.h \
+	sampleutils.h \
+	wsamplereviewdialog.h \
 	wfaceenrolldialog.h \
 	expressionmanager.h \
 	wexprtraindialog.h \
@@ -154,6 +156,8 @@ eviacam_SOURCES = wgetkey.cpp \
 	macromanager.cpp \
 	macroicon.cpp \
 	faceidentity.cpp \
+	sampleutils.cpp \
+	wsamplereviewdialog.cpp \
 	wfaceenrolldialog.cpp \
 	expressionmanager.cpp \
 	wexprtraindialog.cpp \

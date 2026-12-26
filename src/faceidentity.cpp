@@ -246,6 +246,16 @@ void CFaceIdentity::SetEnrolledEmbeddings(const std::vector<cv::Mat>& embeddings
 	}
 }
 
+std::vector<cv::Mat> CFaceIdentity::GetEnrolledEmbeddingsCopy() const
+{
+	std::vector<cv::Mat> copy;
+	copy.reserve(m_enrolled.size());
+	for (size_t i = 0; i < m_enrolled.size(); ++i) {
+		copy.push_back(m_enrolled[i].clone());
+	}
+	return copy;
+}
+
 void CFaceIdentity::ClearEnrolled()
 {
 	m_enrolled.clear();

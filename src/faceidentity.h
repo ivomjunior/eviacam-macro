@@ -64,6 +64,7 @@ public:
 	float GetMatchThreshold() const { return m_matchThreshold; }
 
 	void SetEnrolledEmbeddings(const std::vector<cv::Mat>& embeddings);
+	std::vector<cv::Mat> GetEnrolledEmbeddingsCopy() const;
 	void ClearEnrolled();
 	size_t GetEnrolledCount() const { return m_enrolled.size(); }
 	bool HasEnrolledProfile() const { return !m_enrolled.empty(); }

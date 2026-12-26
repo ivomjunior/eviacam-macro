@@ -105,6 +105,7 @@ class wxScrolledWindow;
 #define ID_BUTTON_ADD_MACRO 10136
 #define ID_CHECKBOX_ONLY_MY_FACE 10137
 #define ID_BUTTON_ENROLL_FACE 10138
+#define ID_BUTTON_VIEW_FACE_SAMPLES 10151
 #define ID_BUTTON_CLEAR_FACE 10139
 #define ID_CHECKBOX_TRAINED_MOTION 10140
 #define ID_BUTTON_TRAIN_MOTION 10141
@@ -311,6 +312,7 @@ private:
 
     void OnCheckboxOnlyMyFaceClick( wxCommandEvent& event );
     void OnButtonEnrollFaceClick( wxCommandEvent& event );
+    void OnButtonViewFaceSamplesClick( wxCommandEvent& event );
     void OnButtonClearFaceClick( wxCommandEvent& event );
 
     /// wxEVT_COMMAND_CHOICE_SELECTED event handler for ID_CHOICE4
@@ -524,6 +526,7 @@ private:
     wxCheckBox* m_chkAutoLocateFace;
     wxCheckBox* m_chkOnlyMyFace;
     wxButton* m_btnEnrollFace;
+    wxButton* m_btnViewFaceSamples;
     wxButton* m_btnClearFace;
     wxStaticText* m_staticFaceProfileStatus;
     wxStaticText* m_staticCpuUsage;

@@ -1,6 +1,6 @@
 /////////////////////////////////////////////////////////////////////////////
 // Name:        wexprtraindialog.h
-// Purpose:     Guided dialog to train and manage custom facial expressions
+// Purpose:     Train expressions with live preview, flash & saved manager
 // Copyright:   (C) 2026 eViacam fork contributors
 //
 //  This program is free software: you can redistribute it and/or modify
@@ -11,14 +11,19 @@
 #ifndef WEXPRTRAINDIALOG_H
 #define WEXPRTRAINDIALOG_H
 
+#include <opencv2/core/mat.hpp>
 #include <wx/dialog.h>
 #include <wx/timer.h>
+#include <vector>
 
+class CameraPreviewPanel;
 class wxTextCtrl;
 class wxStaticText;
 class wxGauge;
 class wxButton;
-class wxListBox;
+class wxScrolledWindow;
+class wxFlexGridSizer;
+class wxBoxSizer;
 
 class WExprTrainDialog : public wxDialog
 {
@@ -27,28 +32,61 @@ public:
 	virtual ~WExprTrainDialog();
 
 private:
+	enum ECapPhase {
+		PHASE_IDLE = 0,
+		PHASE_NEUTRAL,
+		PHASE_EXPRESSION
+	};
+
 	void OnStartClick(wxCommandEvent& event);
-	void OnDeleteClick(wxCommandEvent& event);
+	void OnViewLastSamplesClick(wxCommandEvent& event);
+	void OnRestoreDefaultsClick(wxCommandEvent& event);
 	void OnCloseClick(wxCommandEvent& event);
 	void OnCloseWindow(wxCloseEvent& event);
 	void OnTimer(wxTimerEvent& event);
 
-	void RefreshSavedList();
-	void RestoreControllerState();
+	void RebuildSavedExpressionsUI();
+	void ClearCapturedGrid();
+	void AppendCapturedThumb(const cv::Mat& thumbBgr, const wxString& caption);
+	void RestoreState();
 	void SetTrainingControlsBusy(bool busy);
 
 	wxTextCtrl* m_txtName;
 	wxButton* m_btnStart;
+	CameraPreviewPanel* m_preview;
 	wxStaticText* m_instructionText;
 	wxGauge* m_gauge;
 	wxStaticText* m_statusText;
-	wxListBox* m_listSaved;
-	wxButton* m_btnDelete;
+
+	wxScrolledWindow* m_thumbScroll;
+	wxFlexGridSizer* m_thumbSizer;
+	wxButton* m_btnViewLastSamples;
+
+	wxScrolledWindow* m_savedScroll;
+	wxBoxSizer* m_savedSizer;
+	wxButton* m_btnRestoreDefaults;
 	wxButton* m_btnClose;
 	wxTimer m_timer;
 
+	ECapPhase m_phase;
+	wxString m_activeTrainName;
+	wxString m_lastSavedName;
+	bool m_inCountdown;
+	unsigned long m_countdownStartMs;
+	unsigned long m_lastCaptureMs;
+	unsigned long m_flashBgUntilMs;
+	wxColour m_origBg;
+	bool m_bgFlashing;
+
+	int m_neutralTarget;
+	int m_exprTarget;
+	std::vector<cv::Mat> m_neutralFeats;
+	std::vector<cv::Mat> m_neutralThumbs;
+	std::vector<cv::Mat> m_exprFeats;
+	std::vector<cv::Mat> m_exprThumbs;
+
 	bool m_wasControllerEnabled;
-	bool m_pausedForTraining;
+	bool m_stateActive;
 };
 
 #endif // WEXPRTRAINDIALOG_H

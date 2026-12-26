@@ -78,6 +78,17 @@ public:
 	void CancelFaceEnrollment ();
 	void GetFaceEnrollmentProgress (bool& active, int& captured, int& target, bool& completed, bool& faceVisible) const;
 
+	// Interactive photo capture & sample management (for face & expressions)
+	void SetCaptureModeActive (bool active);
+	bool GetLatestCameraFrame (cv::Mat& bgrOut) const;
+	bool CaptureFaceSampleNow (cv::Mat& outEmbedding, cv::Mat& outThumbBgr, cv::Rect& outFaceBox);
+	bool CaptureExpressionSampleNow (cv::Mat& outFeature, cv::Mat& outThumbBgr, cv::Rect& outFaceBox);
+	wxString GetFaceSamplesDir () const;
+	wxString GetFaceSampleThumbPath (size_t index) const;
+	bool CommitEnrolledFaceSamples (const std::vector<cv::Mat>& embeddings, const std::vector<cv::Mat>& thumbsBgr);
+	bool ReplaceEnrolledFaceSamples (const std::vector<size_t>& indices,
+		const std::vector<cv::Mat>& newEmbeddings, const std::vector<cv::Mat>& newThumbsBgr);
+
 	CExpressionManager& GetExpressionManager () { return m_expressionManager; }
 	void Stop ();
 
@@ -108,8 +119,12 @@ private:
 	int m_threadPeriod;
 
 	mutable wxCriticalSection m_imageCopyMutex;
+	mutable wxCriticalSection m_aiMutex;
 	wxMutex m_mutex;
 	wxCondition m_condition;
+
+	// Exclusive capture mode flag (pauses background AI while dialogs capture photos)
+	bool m_captureModeActive;
 
 	// Face location detection & identity lock
 	cv::Rect m_faceLocation;

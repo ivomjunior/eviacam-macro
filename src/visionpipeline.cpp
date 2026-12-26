@@ -15,6 +15,7 @@
 //  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 /////////////////////////////////////////////////////////////////////////////
 #include "visionpipeline.h"
+#include "sampleutils.h"
 #include "eviacamapp.h"
 #include "viacamcontroller.h"
 
@@ -70,6 +71,7 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 // we use it because we need a timeout based wait call. The associated mutex
 // is not used at all.
 , m_condition(m_mutex)
+, m_captureModeActive(false)
 , m_faceLocationStatus(0) // 0 -> none, 1 -> hard lock/re-acquire, 2 -> gentle drift correction
 , m_faceLocked(false)
 , m_lockedFaceBox()
@@ -114,7 +116,9 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 		ferPath = dataDir + _T("/facial_expression_recognition_mobilefacenet_2022july.onnx");
 	m_expressionManager.LoadModel(std::string(ferPath.mb_str(wxConvUTF8)));
 
-	// Load custom trained expressions (and remember path for future saves)
+	// Load custom trained expressions (and remember path + sample dir for future saves)
+	wxString customExprDir = wxStandardPaths::Get().GetUserDataDir() + wxFileName::GetPathSeparator() + _T("expr_samples");
+	m_expressionManager.SetCustomSamplesBaseDir(customExprDir);
 	wxString customExprPath = GetCustomExpressionsPath();
 	m_expressionManager.LoadCustomExpressions(std::string(customExprPath.mb_str(wxConvUTF8)));
 
@@ -228,6 +232,164 @@ void CVisionPipeline::ClearEnrolledFaceProfile()
 	if (wxFileName::FileExists(profilePath)) {
 		wxRemoveFile(profilePath);
 	}
+	sampleutils::DeleteAllPngsInDir(GetFaceSamplesDir());
+}
+
+void CVisionPipeline::SetCaptureModeActive(bool active)
+{
+	m_imageCopyMutex.Enter();
+	m_captureModeActive = active;
+	m_imageCopyMutex.Leave();
+}
+
+bool CVisionPipeline::GetLatestCameraFrame(cv::Mat& bgrOut) const
+{
+	m_imageCopyMutex.Enter();
+	if (m_imgColorPrev.empty()) {
+		m_imageCopyMutex.Leave();
+		return false;
+	}
+	m_imgColorPrev.copyTo(bgrOut);
+	m_imageCopyMutex.Leave();
+	return !bgrOut.empty();
+}
+
+wxString CVisionPipeline::GetFaceSamplesDir() const
+{
+	wxString userDir = wxStandardPaths::Get().GetUserDataDir();
+	return userDir + wxFileName::GetPathSeparator() + _T("face_samples");
+}
+
+wxString CVisionPipeline::GetFaceSampleThumbPath(size_t index) const
+{
+	return GetFaceSamplesDir() + wxFileName::GetPathSeparator() +
+		wxString::Format(_T("sample_%02lu.png"), (unsigned long)index);
+}
+
+bool CVisionPipeline::CaptureFaceSampleNow(cv::Mat& outEmbedding, cv::Mat& outThumbBgr, cv::Rect& outFaceBox)
+{
+	cv::Mat frame;
+	if (!GetLatestCameraFrame(frame) || frame.channels() != 3)
+		return false;
+
+	wxCriticalSectionLocker aiLock(m_aiMutex);
+	if (!m_faceIdentity.HasDetector() || !m_faceIdentity.HasRecognizer())
+		return false;
+
+	std::vector<DetectedFace> detected;
+	m_faceIdentity.DetectFaces(frame, detected);
+
+	int bestIdx = -1;
+	float bestArea = 0.0f;
+	for (size_t i = 0; i < detected.size(); ++i) {
+		if (detected[i].detScore < 0.70f) continue;
+		float area = (float)(detected[i].box.width * detected[i].box.height);
+		if (area > bestArea) {
+			bestArea = area;
+			bestIdx = (int)i;
+		}
+	}
+	if (bestIdx < 0) return false;
+
+	const DetectedFace& face = detected[bestIdx];
+	if (!m_faceIdentity.ExtractEmbedding(frame, face, outEmbedding))
+		return false;
+
+	outFaceBox = face.box;
+	outThumbBgr = sampleutils::ExtractFaceThumbBgr(frame, face.box, 112);
+	return true;
+}
+
+bool CVisionPipeline::CaptureExpressionSampleNow(cv::Mat& outFeature, cv::Mat& outThumbBgr, cv::Rect& outFaceBox)
+{
+	cv::Mat frame;
+	if (!GetLatestCameraFrame(frame) || frame.channels() != 3)
+		return false;
+
+	wxCriticalSectionLocker aiLock(m_aiMutex);
+	if (!m_faceIdentity.HasDetector())
+		return false;
+
+	std::vector<DetectedFace> detected;
+	m_faceIdentity.DetectFaces(frame, detected);
+
+	int bestIdx = -1;
+	float bestArea = 0.0f;
+	for (size_t i = 0; i < detected.size(); ++i) {
+		if (detected[i].detScore < 0.70f) continue;
+		float area = (float)(detected[i].box.width * detected[i].box.height);
+		if (area > bestArea) {
+			bestArea = area;
+			bestIdx = (int)i;
+		}
+	}
+	if (bestIdx < 0) return false;
+
+	const DetectedFace& face = detected[bestIdx];
+	if (!m_expressionManager.ExtractFeatureFromFrame(frame, face, outFeature))
+		return false;
+
+	outFaceBox = face.box;
+	outThumbBgr = sampleutils::ExtractFaceThumbBgr(frame, face.box, 112);
+	return true;
+}
+
+bool CVisionPipeline::CommitEnrolledFaceSamples(const std::vector<cv::Mat>& embeddings, const std::vector<cv::Mat>& thumbsBgr)
+{
+	if (embeddings.empty()) return false;
+
+	m_imageCopyMutex.Enter();
+	m_faceIdentity.SetEnrolledEmbeddings(embeddings);
+	m_onlyMyFace = true;
+	m_faceLocked = false;
+	m_lastIdentityVerifyMs = 0;
+	m_imageCopyMutex.Leave();
+
+	wxString userDir = wxStandardPaths::Get().GetUserDataDir();
+	if (!wxDirExists(userDir)) {
+		wxFileName::Mkdir(userDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+	}
+	wxString profilePath = GetFaceProfilePath();
+	bool saved = m_faceIdentity.SaveProfile(std::string(profilePath.mb_str(wxConvUTF8)));
+
+	wxString samplesDir = GetFaceSamplesDir();
+	sampleutils::DeleteAllPngsInDir(samplesDir);
+	for (size_t i = 0; i < thumbsBgr.size(); ++i) {
+		if (!thumbsBgr[i].empty()) {
+			sampleutils::SaveBgrMatPng(thumbsBgr[i], GetFaceSampleThumbPath(i));
+		}
+	}
+
+	m_waitTime.Reset();
+	m_trackAreaTimeout.Reset();
+	return saved;
+}
+
+bool CVisionPipeline::ReplaceEnrolledFaceSamples(const std::vector<size_t>& indices,
+	const std::vector<cv::Mat>& newEmbeddings, const std::vector<cv::Mat>& newThumbsBgr)
+{
+	if (indices.size() != newEmbeddings.size()) return false;
+
+	m_imageCopyMutex.Enter();
+	std::vector<cv::Mat> current = m_faceIdentity.GetEnrolledEmbeddingsCopy();
+	for (size_t k = 0; k < indices.size(); ++k) {
+		if (indices[k] < current.size() && !newEmbeddings[k].empty()) {
+			current[indices[k]] = newEmbeddings[k].clone();
+		}
+	}
+	m_faceIdentity.SetEnrolledEmbeddings(current);
+	m_lastIdentityVerifyMs = 0;
+	m_imageCopyMutex.Leave();
+
+	wxString profilePath = GetFaceProfilePath();
+	bool saved = m_faceIdentity.SaveProfile(std::string(profilePath.mb_str(wxConvUTF8)));
+
+	for (size_t k = 0; k < indices.size() && k < newThumbsBgr.size(); ++k) {
+		if (!newThumbsBgr[k].empty()) {
+			sampleutils::SaveBgrMatPng(newThumbsBgr[k], GetFaceSampleThumbPath(indices[k]));
+		}
+	}
+	return saved;
 }
 
 bool CVisionPipeline::StartFaceEnrollment(int targetSamples)
@@ -286,9 +448,12 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 		}
 
 		bool enrollActive = false;
+		bool captureActive = false;
 		m_imageCopyMutex.Enter();
 		enrollActive = m_enrollActive;
+		captureActive = m_captureModeActive;
 		m_imageCopyMutex.Leave();
+		if (captureActive) continue;
 		bool exprTraining = m_expressionManager.IsCustomTrainingActive();
 
 		unsigned long period = (enrollActive || exprTraining) ? 180UL : (unsigned long)m_threadPeriod;
@@ -300,7 +465,7 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 			ts1 = CTimeUtil::GetMiliCount();
 
 			m_imageCopyMutex.Enter();
-			if (m_imgColorPrev.empty()) {
+			if (m_imgColorPrev.empty() || m_captureModeActive) {
 				m_imageCopyMutex.Leave();
 				continue;
 			}
@@ -309,6 +474,7 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 			m_imageCopyMutex.Leave();
 			exprTraining = m_expressionManager.IsCustomTrainingActive();
 
+			wxCriticalSectionLocker aiLock(m_aiMutex);
 			if (enrollActive) {
 				ProcessFaceEnrollmentFrame(m_imgThread);
 			}
