@@ -112,6 +112,7 @@ class wxScrolledWindow;
 #define ID_BUTTON_RESET_MOTION 10142
 #define ID_PANEL_EXPRESSIONS 10143
 #define ID_CHECKBOX_ENABLE_EXPRESSIONS 10144
+#define ID_CHOICE_EXPR_DEVICE 10152
 #define ID_SCROLLED_EXPRESSIONS 10145
 #define ID_BUTTON_ADD_EXPR 10146
 #define ID_BUTTON_TRAIN_EXPR 10150
@@ -386,6 +387,7 @@ private:
 	void OnButtonResetMotionClick( wxCommandEvent& event );
 
 	void OnCheckboxEnableExpressionsClick( wxCommandEvent& event );
+	void OnChoiceExprDeviceSelected( wxCommandEvent& event );
 	void OnAddExprClick( wxCommandEvent& event );
 	void OnTrainExprClick( wxCommandEvent& event );
 	void OnExprTypeSelected( wxCommandEvent& event );
@@ -510,6 +512,7 @@ private:
     wxButton* m_btnAddMacro;
     wxPanel* m_panelExpressions;
     wxCheckBox* m_chkEnableExpressions;
+    wxChoice* m_choExprDevice;
     wxStaticText* m_staticExprLive;
     wxScrolledWindow* m_exprScroll;
     wxBoxSizer* m_exprSizer;

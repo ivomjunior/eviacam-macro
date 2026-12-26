@@ -14,6 +14,7 @@
 #include "configbase.h"
 #include "keyboardcode.h"
 #include "faceidentity.h"
+#include "openvinoengine.h"
 
 #include <opencv2/core/mat.hpp>
 #include <opencv2/dnn.hpp>
@@ -98,7 +99,16 @@ public:
 	~CExpressionManager();
 
 	bool LoadModel(const std::string& ferPath);
-	bool HasModel() const { return m_hasModel; }
+	bool HasModel() const { return m_hasModel || m_ovEngine.IsReady(); }
+
+	// OpenVINO hardware acceleration & 52-Blendshape MediaPipe engine
+	bool InitHardwareEngine(const wxString& cacheDir);
+	bool LoadBlendshapeModels(const std::string& landmarksTflitePath, const std::string& blendshapesTflitePath);
+	bool HasBlendshapes() const { return m_ovEngine.IsReady(); }
+	std::vector<ComputeDeviceInfo> GetAvailableComputeDevices() const { return m_ovEngine.GetAvailableDevices(); }
+	wxString GetComputeDevice() const;
+	bool SetComputeDevice(const wxString& deviceId);
+	wxString GetActiveComputeDeviceLabel() const { return m_ovEngine.GetActiveDeviceLabel(); }
 
 	bool GetEnabled() const;
 	void SetEnabled(bool enabled);
@@ -177,6 +187,8 @@ private:
 	bool SaveCustomExpressionsLocked() const;
 
 	mutable wxCriticalSection m_cs;
+	COpenVinoEngine m_ovEngine;
+	wxString m_computeDevice;
 	cv::dnn::Net m_net;
 	bool m_hasModel;
 	bool m_enabled;

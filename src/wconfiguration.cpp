@@ -112,6 +112,7 @@ BEGIN_EVENT_TABLE( WConfiguration, wxDialog )
     EVT_BUTTON( ID_BUTTON_TRAIN_MOTION, WConfiguration::OnButtonTrainMotionClick )
     EVT_BUTTON( ID_BUTTON_RESET_MOTION, WConfiguration::OnButtonResetMotionClick )
     EVT_CHECKBOX( ID_CHECKBOX_ENABLE_EXPRESSIONS, WConfiguration::OnCheckboxEnableExpressionsClick )
+    EVT_CHOICE( ID_CHOICE_EXPR_DEVICE, WConfiguration::OnChoiceExprDeviceSelected )
     EVT_BUTTON( ID_BUTTON_ADD_EXPR, WConfiguration::OnAddExprClick )
     EVT_BUTTON( ID_BUTTON_TRAIN_EXPR, WConfiguration::OnTrainExprClick )
     EVT_TIMER( ID_EXPR_LIVE_TIMER, WConfiguration::OnExprLiveTimer )
@@ -317,6 +318,7 @@ void WConfiguration::Init()
     m_btnAddMacro = NULL;
     m_panelExpressions = NULL;
     m_chkEnableExpressions = NULL;
+    m_choExprDevice = NULL;
     m_staticExprLive = NULL;
     m_exprScroll = NULL;
     m_exprSizer = NULL;
@@ -789,8 +791,14 @@ void WConfiguration::CreateControls()
     wxStaticBoxSizer* exprBoxSizer = new wxStaticBoxSizer(exprStaticBox, wxVERTICAL);
     exprOuterSizer->Add(exprBoxSizer, 1, wxGROW|wxALL, 5);
 
-    m_chkEnableExpressions = new wxCheckBox( exprBoxSizer->GetStaticBox(), ID_CHECKBOX_ENABLE_EXPRESSIONS, _("Enable facial expression recognition (uses extra CPU when enabled)"), wxDefaultPosition, wxDefaultSize, 0 );
+    m_chkEnableExpressions = new wxCheckBox( exprBoxSizer->GetStaticBox(), ID_CHECKBOX_ENABLE_EXPRESSIONS, _("Enable facial expression recognition"), wxDefaultPosition, wxDefaultSize, 0 );
     exprBoxSizer->Add(m_chkEnableExpressions, 0, wxALIGN_LEFT|wxALL, 5);
+
+    wxBoxSizer* exprDevRow = new wxBoxSizer(wxHORIZONTAL);
+    exprDevRow->Add(new wxStaticText(exprBoxSizer->GetStaticBox(), wxID_ANY, _("Processing unit:")), 0, wxALIGN_CENTER_VERTICAL|wxRIGHT, 6);
+    m_choExprDevice = new wxChoice(exprBoxSizer->GetStaticBox(), ID_CHOICE_EXPR_DEVICE, wxDefaultPosition, wxDefaultSize);
+    exprDevRow->Add(m_choExprDevice, 0, wxALIGN_CENTER_VERTICAL);
+    exprBoxSizer->Add(exprDevRow, 0, wxALIGN_LEFT|wxLEFT|wxRIGHT|wxBOTTOM, 5);
 
     m_staticExprLive = new wxStaticText( exprBoxSizer->GetStaticBox(), wxID_STATIC, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
     exprBoxSizer->Add(m_staticExprLive, 0, wxLEFT|wxRIGHT|wxBOTTOM, 6);
@@ -2702,7 +2710,8 @@ void WConfiguration::UpdateExprLiveLabel()
 	if (!m_staticExprLive) return;
 	CExpressionManager& em = wxGetApp().GetController().GetVisionPipeline().GetExpressionManager();
 	if (!em.GetEnabled()) {
-		m_staticExprLive->SetLabel(_("Status: Disabled (no extra CPU usage)."));
+		m_staticExprLive->SetLabel(wxString::Format(_("Status: Disabled | Selected device: %s"),
+			em.GetActiveComputeDeviceLabel().c_str()));
 		return;
 	}
 	wxString label;
@@ -2710,14 +2719,17 @@ void WConfiguration::UpdateExprLiveLabel()
 	float tilt = 0.0f;
 	bool valid = false;
 	em.GetLiveStatus(label, conf, tilt, valid);
+	wxString engineName = em.HasBlendshapes() ? _("52 Blendshapes") : _T("FER");
 	if (!valid) {
-		m_staticExprLive->SetLabel(_("Status: Waiting for face detection..."));
+		m_staticExprLive->SetLabel(wxString::Format(_("Status: Waiting for face detection... | %s (%s)"),
+			engineName.c_str(), em.GetActiveComputeDeviceLabel().c_str()));
 	}
 	else if (!em.HasModel()) {
-		m_staticExprLive->SetLabel(wxString::Format(_("Status: Head tilt %.1f deg (FER model not loaded)"), tilt));
+		m_staticExprLive->SetLabel(wxString::Format(_("Status: Head tilt %.1f deg (expression model not loaded)"), tilt));
 	}
 	else {
-		m_staticExprLive->SetLabel(wxString::Format(_("Status: %s (%d%%) | Head tilt: %.1f deg"), label.c_str(), conf, tilt));
+		m_staticExprLive->SetLabel(wxString::Format(_("Status: %s (%d%%) | Head tilt: %.1f deg | %s (%s)"),
+			label.c_str(), conf, tilt, engineName.c_str(), em.GetActiveComputeDeviceLabel().c_str()));
 	}
 }
 
@@ -2732,6 +2744,21 @@ void WConfiguration::RebuildExpressionsUI()
 
 	CExpressionManager& em = wxGetApp().GetController().GetVisionPipeline().GetExpressionManager();
 	m_chkEnableExpressions->SetValue(em.GetEnabled());
+
+	if (m_choExprDevice) {
+		m_choExprDevice->Clear();
+		std::vector<ComputeDeviceInfo> devs = em.GetAvailableComputeDevices();
+		wxString curDev = em.GetComputeDevice();
+		int selDevIdx = 0;
+		for (size_t d = 0; d < devs.size(); ++d) {
+			int idx = m_choExprDevice->Append(devs[d].displayName, new wxStringClientData(devs[d].id));
+			if (devs[d].id.CmpNoCase(curDev) == 0)
+				selDevIdx = idx;
+		}
+		if (m_choExprDevice->GetCount() > 0)
+			m_choExprDevice->SetSelection(selDevIdx);
+		m_choExprDevice->Enable(devs.size() > 1);
+	}
 
 	int vx = 0, vy = 0;
 	m_exprScroll->GetViewStart(&vx, &vy);
@@ -2885,6 +2912,21 @@ void WConfiguration::OnCheckboxEnableExpressionsClick( wxCommandEvent& event )
 	em.SetEnabled(m_chkEnableExpressions->GetValue());
 	UpdateExprLiveLabel();
 	Changed();
+	event.Skip(false);
+}
+
+void WConfiguration::OnChoiceExprDeviceSelected( wxCommandEvent& event )
+{
+	int sel = m_choExprDevice ? m_choExprDevice->GetSelection() : wxNOT_FOUND;
+	if (sel != wxNOT_FOUND) {
+		wxStringClientData* cd = dynamic_cast<wxStringClientData*>(m_choExprDevice->GetClientObject((unsigned int)sel));
+		if (cd) {
+			CExpressionManager& em = wxGetApp().GetController().GetVisionPipeline().GetExpressionManager();
+			em.SetComputeDevice(cd->GetData());
+			UpdateExprLiveLabel();
+			Changed();
+		}
+	}
 	event.Skip(false);
 }
 

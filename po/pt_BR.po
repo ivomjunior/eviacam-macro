@@ -1412,9 +1412,45 @@ msgstr "Redefinir"
 msgid "Facial expressions"
 msgstr "Expressões faciais"
 
-#: ../src/wconfiguration.cpp:744
-msgid "Enable facial expression recognition (uses extra CPU when enabled)"
-msgstr "Ativar reconhecimento de expressões faciais (usa mais CPU quando ligado)"
+#: ../src/wconfiguration.cpp:792
+msgid "Enable facial expression recognition"
+msgstr "Ativar reconhecimento de expressões faciais"
+
+#: ../src/wconfiguration.cpp:796
+msgid "Processing unit:"
+msgstr "Unidade de processamento:"
+
+#: ../src/openvinoengine.cpp:150
+msgid "Automatic (NPU/GPU/CPU)"
+msgstr "Automático (NPU/GPU/CPU)"
+
+#: ../src/openvinoengine.cpp:181
+msgid "CPU (OpenCV)"
+msgstr "CPU (OpenCV)"
+
+#: ../src/wconfiguration.cpp:2707
+#, c-format
+msgid "Status: Disabled | Selected device: %s"
+msgstr "Status: Desativado | Dispositivo selecionado: %s"
+
+#: ../src/wconfiguration.cpp:2715
+msgid "52 Blendshapes"
+msgstr "52 Pontos (Blendshapes)"
+
+#: ../src/wconfiguration.cpp:2717
+#, c-format
+msgid "Status: Waiting for face detection... | %s (%s)"
+msgstr "Status: Aguardando detecção do rosto... | %s (%s)"
+
+#: ../src/wconfiguration.cpp:2721
+#, c-format
+msgid "Status: Head tilt %.1f deg (expression model not loaded)"
+msgstr "Status: Inclinação %.1f° (modelo de expressão não carregado)"
+
+#: ../src/wconfiguration.cpp:2724
+#, c-format
+msgid "Status: %s (%d%%) | Head tilt: %.1f deg | %s (%s)"
+msgstr "Status: %s (%d%%) | Inclinação: %.1f° | %s (%s)"
 
 #: ../src/wconfiguration.cpp:755
 msgid "Add action"

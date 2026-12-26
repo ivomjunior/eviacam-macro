@@ -76,6 +76,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Failed to download FER ONNX model' }
           if ((Get-Item $ferDst).Length -lt 4000000) { throw 'FER ONNX model file is too small' }
 
+          # Download MediaPipe Face Landmarker task & extract 478-landmark + 52-blendshape TFLite models
+          $mpTask = 'C:\deps\models\face_landmarker.task'
+          $mpUrl = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task'
+          Write-Host 'Downloading MediaPipe face_landmarker.task...'
+          curl.exe -fL --retry 3 -o $mpTask $mpUrl
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download face_landmarker.task' }
+          7z e -y -oC:\deps\models $mpTask 'face_landmarks_detector.tflite' 'face_blendshapes.tflite' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to extract TFLite models from face_landmarker.task' }
+          Remove-Item -Force $mpTask
+          if ((Get-Item 'C:\deps\models\face_landmarks_detector.tflite').Length -lt 1000000) { throw 'face_landmarks_detector.tflite too small' }
+          if ((Get-Item 'C:\deps\models\face_blendshapes.tflite').Length -lt 500000) { throw 'face_blendshapes.tflite too small' }
+
+          # Download Intel OpenVINO 2025.4.0 Runtime (enables Intel AI Boost NPU, Arc GPU, CPU, AUTO)
+          $ovUrl = 'https://storage.openvinotoolkit.org/repositories/openvino/packages/2025.4/windows/openvino_toolkit_windows_2025.4.0.20398.8fdad55727d_x86_64.zip'
+          $ovZip = 'C:\deps\openvino.zip'
+          Write-Host 'Downloading Intel OpenVINO 2025.4.0 Windows x86_64...'
+          curl.exe -fL --retry 3 -o $ovZip $ovUrl
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download OpenVINO 2025.4.0' }
+          New-Item -ItemType Directory -Force -Path 'C:\deps\openvino_raw' | Out-Null
+          7z x -y -oC:\deps\openvino_raw $ovZip | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to extract OpenVINO 2025.4.0' }
+          $ovRoot = (Get-ChildItem -Path 'C:\deps\openvino_raw' -Directory | Select-Object -First 1).FullName
+          Write-Host "OpenVINO root: $ovRoot"
+          Get-ChildItem -Path (Join-Path $ovRoot 'runtime\bin\intel64\Release') -File | Select-Object Name, Length
+
           Write-Host 'wxWidgets lib dirs:'
           Get-ChildItem -Path 'C:\deps\wxwidgets\lib' -Directory | Select-Object -ExpandProperty FullName
           Write-Host 'OpenCV build dirs:'
@@ -164,10 +189,18 @@ jobs:
           $cvLibDir = 'C:\deps\opencv\build\x64\vc15\lib'
           $cvBinDir = 'C:\deps\opencv\build\x64\vc15\bin'
 
+          $ovRoot = (Get-ChildItem -Path 'C:\deps\openvino_raw' -Directory | Select-Object -First 1).FullName
+          $ovIncDir = Join-Path $ovRoot 'runtime\include'
+          $ovLibDir = Join-Path $ovRoot 'runtime\lib\intel64\Release'
+          $ovBinDir = Join-Path $ovRoot 'runtime\bin\intel64\Release'
+          $ovTbbDir = Join-Path $ovRoot 'runtime\3rdparty\tbb\bin'
+          if (-not (Test-Path (Join-Path $ovLibDir 'openvino.lib'))) { throw "openvino.lib not found in $ovLibDir" }
+
           Write-Host "Using wxLibDir:   $wxLibDir"
           Write-Host "Using wxSetupDir: $wxSetupDir"
           Write-Host "Using cvLibDir:   $cvLibDir"
           Write-Host "Using cvBinDir:   $cvBinDir"
+          Write-Host "Using ovRoot:     $ovRoot"
 
           # Compile Windows resources
           rc.exe /nologo /fo build_win\gui.res /i src /i C:\deps\wxwidgets\include /i $wxSetupDir /d __WXMSW__ /d WXUSINGDLL /d NDEBUG /d wxUSE_NO_MANIFEST=1 src\gui.rc
@@ -196,11 +229,12 @@ jobs:
 
           Write-Host "Compiling $($cppFiles.Count) C++ source files..."
           $clArgs = @(
-            '/nologo', '/O2', '/MD', '/EHsc', '/GR', '/MP', '/W3', '/std:c++14', '/c',
+            '/nologo', '/O2', '/MD', '/EHsc', '/GR', '/MP', '/W3', '/std:c++17', '/c',
             '/Fo:build_win\obj\',
             '/DWIN32', '/DNDEBUG', '/D_WINDOWS', '/DUNICODE', '/D_UNICODE',
             '/DNOPCH', '/D__WXMSW__', '/DWXUSINGDLL', '/D_WIN32_WINNT=0x0601',
             '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS',
+            '/DEVIACAM_HAS_OPENVINO=1',
             '/I', 'build_win\gen_inc',
             '/I', '.',
             '/I', 'simplelog',
@@ -210,7 +244,8 @@ jobs:
             '/I', 'src',
             '/I', 'C:\deps\wxwidgets\include',
             '/I', $wxSetupDir,
-            '/I', 'C:\deps\opencv\build\include'
+            '/I', 'C:\deps\opencv\build\include',
+            '/I', $ovIncDir
           ) + $cppFiles
 
           & cl.exe @clArgs
@@ -225,7 +260,8 @@ jobs:
             '/MANIFESTINPUT:build_win\eviacam.manifest',
             '/OUT:build_win\dist\eviacam.exe',
             "/LIBPATH:$wxLibDir",
-            "/LIBPATH:$cvLibDir"
+            "/LIBPATH:$cvLibDir",
+            "/LIBPATH:$ovLibDir"
           ) + $objFiles + @(
             'build_win\gui.res',
             'wxmsw32u_core.lib',
@@ -238,6 +274,7 @@ jobs:
             'wxmsw32u_aui.lib',
             'wxmsw32u_richtext.lib',
             'opencv_world460.lib',
+            'openvino.lib',
             'kernel32.lib',
             'user32.lib',
             'gdi32.lib',
@@ -274,11 +311,40 @@ jobs:
             }
           }
 
+          # Copy OpenVINO runtime DLLs (NPU, GPU, CPU, AUTO, HETERO, TFLite/ONNX/IR frontends + TBB)
+          $ovFiles = @(
+            'openvino.dll',
+            'plugins.xml',
+            'cache.json',
+            'openvino_intel_cpu_plugin.dll',
+            'openvino_intel_gpu_plugin.dll',
+            'openvino_intel_npu_plugin.dll',
+            'openvino_auto_plugin.dll',
+            'openvino_hetero_plugin.dll',
+            'openvino_ir_frontend.dll',
+            'openvino_onnx_frontend.dll',
+            'openvino_tensorflow_lite_frontend.dll'
+          )
+          foreach ($f in $ovFiles) {
+            $src = Join-Path $ovBinDir $f
+            if (Test-Path $src) {
+              Copy-Item -Path $src -Destination 'build_win\dist\' -Force
+            }
+          }
+          # Copy any Level Zero / NPU helper DLLs if present
+          Get-ChildItem -Path $ovBinDir -File | Where-Object { $_.Name -match '^(npu|ze_|openvino_intel_npu)' -and $_.Extension -eq '.dll' } | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination 'build_win\dist\' -Force
+          }
+          if (Test-Path $ovTbbDir) {
+            Copy-Item -Path (Join-Path $ovTbbDir 'tbb*.dll') -Destination 'build_win\dist\' -Force
+          }
+
           Copy-Item -Path 'src\resources' -Destination 'build_win\dist\resources' -Recurse -Force
           Copy-Item -Path 'src\data\haarcascade_frontalface_default.xml' -Destination 'build_win\dist\' -Force
           if (Test-Path 'C:\deps\models') {
             New-Item -ItemType Directory -Force -Path 'build_win\dist\models' | Out-Null
             Copy-Item -Path 'C:\deps\models\*.onnx' -Destination 'build_win\dist\models\' -Force
+            Copy-Item -Path 'C:\deps\models\*.tflite' -Destination 'build_win\dist\models\' -Force
           }
           Copy-Item -Path 'doc\*.png' -Destination 'build_win\dist\' -Force
           Copy-Item -Path 'doc\*.wav' -Destination 'build_win\dist\' -Force

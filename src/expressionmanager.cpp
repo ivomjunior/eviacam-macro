@@ -26,7 +26,55 @@
 static const int kNeutralTargetSamples = 6;
 static const int kExprTargetSamples = 10;
 static const unsigned long kPrepareDelayMs = 1200UL;
-static const int kFeatureDim = 586; // 24*24 CLAHE patch + 7 FER probs + 3 geom ratios
+static const int kBlendshapeFeatureDim = 55; // 51 ARKit muscles + tilt/yaw/pitch + neutral
+static const int kLegacyFeatureDim = 586;    // 24*24 CLAHE patch + 7 FER probs + 3 geom ratios
+
+static float ClampFloat(float v, float lo, float hi)
+{
+	if (v < lo) return lo;
+	if (v > hi) return hi;
+	return v;
+}
+
+static bool IsValidFeatureDim(int dim)
+{
+	return dim == kBlendshapeFeatureDim || dim == kLegacyFeatureDim;
+}
+
+static void BuildBlendshapeFeature(const float bs[52], float tiltDeg, float yawRatio, float pitchRatio, cv::Mat& out)
+{
+	out = cv::Mat::zeros(1, kBlendshapeFeatureDim, CV_32F);
+	for (int i = 0; i < 51; ++i) {
+		out.at<float>(0, i) = ClampFloat(bs[i + 1], 0.0f, 1.0f);
+	}
+	out.at<float>(0, 51) = ClampFloat(tiltDeg / 30.0f, -1.0f, 1.0f) * 0.40f;
+	out.at<float>(0, 52) = ClampFloat(yawRatio, -1.0f, 1.0f) * 0.20f;
+	out.at<float>(0, 53) = ClampFloat(pitchRatio, -1.0f, 1.0f) * 0.20f;
+	out.at<float>(0, 54) = ClampFloat(bs[0], 0.0f, 1.0f) * 0.20f;
+}
+
+static float ScoreBuiltinFromBlendshapes(EExpressionType expr, const float bs[52])
+{
+	switch (expr) {
+	case EXPR_SURPRISED: {
+		float jaw = bs[25]; // jawOpen
+		float brow = 0.5f * (bs[3] + 0.5f * (bs[4] + bs[5])); // browInnerUp + browOuterUp
+		return (std::max)(jaw, brow);
+	}
+	case EXPR_HAPPY:
+		return 0.5f * (bs[44] + bs[45]); // mouthSmileLeft/Right
+	case EXPR_ANGRY:
+		return 0.5f * (bs[1] + bs[2]);   // browDownLeft/Right
+	case EXPR_SAD:
+		return 0.7f * 0.5f * (bs[30] + bs[31]) + 0.3f * bs[3]; // mouthFrown + browInnerUp
+	case EXPR_FEARFUL:
+		return 0.5f * (bs[21] + bs[22]); // eyeWideLeft/Right
+	case EXPR_DISGUST:
+		return 0.5f * (bs[50] + bs[51]); // noseSneerLeft/Right
+	default:
+		return 0.0f;
+	}
+}
 
 static const int kFerIndexForExpr[EXPR_BUILTIN_COUNT] = {
 	6,  // EXPR_SURPRISED -> surprised
@@ -89,7 +137,7 @@ static cv::Mat StackRowMats(const std::vector<cv::Mat>& rows)
 static std::vector<cv::Mat> UnstackRowMats(const cv::Mat& stacked)
 {
 	std::vector<cv::Mat> out;
-	if (stacked.empty() || stacked.cols != kFeatureDim) return out;
+	if (stacked.empty() || !IsValidFeatureDim(stacked.cols)) return out;
 	cv::Mat f;
 	stacked.convertTo(f, CV_32F);
 	out.reserve((size_t)f.rows);
@@ -104,21 +152,35 @@ static bool ComputeModelFromSamples(const std::vector<cv::Mat>& neutralFeats,
 	cv::Mat& meanNeutralOut, cv::Mat& unitDirOut, float& targetProjOut)
 {
 	if (neutralFeats.empty() || exprFeats.empty()) return false;
-	cv::Mat meanNeutral = cv::Mat::zeros(1, kFeatureDim, CV_32F);
-	for (size_t i = 0; i < neutralFeats.size(); ++i) {
-		meanNeutral += neutralFeats[i];
-	}
-	meanNeutral /= (float)neutralFeats.size();
+	const int dim = neutralFeats[0].cols;
+	if (!IsValidFeatureDim(dim)) return false;
 
-	cv::Mat meanExpr = cv::Mat::zeros(1, kFeatureDim, CV_32F);
-	for (size_t i = 0; i < exprFeats.size(); ++i) {
-		meanExpr += exprFeats[i];
+	cv::Mat meanNeutral = cv::Mat::zeros(1, dim, CV_32F);
+	size_t nValid = 0;
+	for (size_t i = 0; i < neutralFeats.size(); ++i) {
+		if (neutralFeats[i].cols == dim) {
+			meanNeutral += neutralFeats[i];
+			++nValid;
+		}
 	}
-	meanExpr /= (float)exprFeats.size();
+	if (nValid == 0) return false;
+	meanNeutral /= (float)nValid;
+
+	cv::Mat meanExpr = cv::Mat::zeros(1, dim, CV_32F);
+	size_t eValid = 0;
+	for (size_t i = 0; i < exprFeats.size(); ++i) {
+		if (exprFeats[i].cols == dim) {
+			meanExpr += exprFeats[i];
+			++eValid;
+		}
+	}
+	if (eValid == 0) return false;
+	meanExpr /= (float)eValid;
 
 	cv::Mat delta = meanExpr - meanNeutral;
 	float targetProj = (float)cv::norm(delta);
-	if (targetProj < 0.05f) return false;
+	const float minProj = (dim == kBlendshapeFeatureDim) ? 0.08f : 0.05f;
+	if (targetProj < minProj) return false;
 
 	meanNeutralOut = meanNeutral;
 	unitDirOut = delta / targetProj;
@@ -150,6 +212,53 @@ CExpressionManager::~CExpressionManager()
 {
 	SetStopping(true);
 	ReleaseAll();
+}
+
+bool CExpressionManager::InitHardwareEngine(const wxString& cacheDir)
+{
+	bool ok = m_ovEngine.Initialize(cacheDir);
+	wxString preferred;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		preferred = m_computeDevice;
+	}
+	if (!preferred.IsEmpty()) {
+		m_ovEngine.SetPreferredDevice(preferred);
+	}
+	else {
+		wxCriticalSectionLocker lock(m_cs);
+		m_computeDevice = m_ovEngine.GetPreferredDevice();
+	}
+	return ok;
+}
+
+bool CExpressionManager::LoadBlendshapeModels(const std::string& landmarksTflitePath, const std::string& blendshapesTflitePath)
+{
+	wxString dev;
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		dev = m_computeDevice;
+	}
+	if (!dev.IsEmpty()) {
+		m_ovEngine.SetPreferredDevice(dev);
+	}
+	return m_ovEngine.LoadBlendshapeModels(landmarksTflitePath, blendshapesTflitePath);
+}
+
+wxString CExpressionManager::GetComputeDevice() const
+{
+	wxCriticalSectionLocker lock(m_cs);
+	if (!m_computeDevice.IsEmpty()) return m_computeDevice;
+	return m_ovEngine.GetPreferredDevice();
+}
+
+bool CExpressionManager::SetComputeDevice(const wxString& deviceId)
+{
+	{
+		wxCriticalSectionLocker lock(m_cs);
+		m_computeDevice = deviceId;
+	}
+	return m_ovEngine.SetPreferredDevice(deviceId);
 }
 
 bool CExpressionManager::LoadModel(const std::string& ferPath)
@@ -568,7 +677,7 @@ bool CExpressionManager::LoadCustomExpressions(const std::string& path)
 					(*it)["exprSamples"] >> exprStacked;
 
 				if (nameUtf8.empty() || meanNeutral.empty() || unitDir.empty() ||
-					meanNeutral.cols != kFeatureDim || unitDir.cols != kFeatureDim ||
+					!IsValidFeatureDim(meanNeutral.cols) || unitDir.cols != meanNeutral.cols ||
 					meanNeutral.rows != 1 || unitDir.rows != 1 ||
 					targetProj <= 1e-5f) {
 					continue;
@@ -969,6 +1078,17 @@ bool CExpressionManager::ExtractFeatureVector(const cv::Mat& bgrImage, const Det
 	if (!face.hasLandmarks || bgrImage.empty() || bgrImage.channels() != 3)
 		return false;
 
+	// Primary high-precision path: OpenVINO + MediaPipe 52 ARKit Blendshapes
+	if (m_ovEngine.IsReady()) {
+		float bs[52] = { 0.0f };
+		float yawRatio = 0.0f;
+		float pitchRatio = 0.0f;
+		if (m_ovEngine.RunBlendshapes(bgrImage, face, bs, tiltDegOut, yawRatio, pitchRatio)) {
+			BuildBlendshapeFeature(bs, tiltDegOut, yawRatio, pitchRatio, featOut);
+			return true;
+		}
+	}
+
 	const double pi = 3.14159265358979323846;
 	tiltDegOut = (float)(std::atan2(
 		face.leftEye.y - face.rightEye.y,
@@ -1057,7 +1177,7 @@ bool CExpressionManager::ExtractFeatureVector(const cv::Mat& bgrImage, const Det
 			patchF /= pNorm;
 		}
 
-		featOut = cv::Mat::zeros(1, kFeatureDim, CV_32F);
+		featOut = cv::Mat::zeros(1, kLegacyFeatureDim, CV_32F);
 		patchF.copyTo(featOut(cv::Rect(0, 0, 576, 1)));
 
 		for (int i = 0; i < 7; ++i) {
@@ -1118,22 +1238,9 @@ void CExpressionManager::ProcessTrainingFrame(const cv::Mat& bgrImage, const Det
 		else if (m_trainPhase == TRAIN_EXPRESSION) {
 			m_trainExprSamples.push_back(feat);
 			if ((int)m_trainExprSamples.size() >= kExprTargetSamples) {
-				cv::Mat meanNeutral = cv::Mat::zeros(1, kFeatureDim, CV_32F);
-				for (size_t i = 0; i < m_trainNeutralSamples.size(); ++i) {
-					meanNeutral += m_trainNeutralSamples[i];
-				}
-				meanNeutral /= (float)m_trainNeutralSamples.size();
-
-				cv::Mat meanExpr = cv::Mat::zeros(1, kFeatureDim, CV_32F);
-				for (size_t i = 0; i < m_trainExprSamples.size(); ++i) {
-					meanExpr += m_trainExprSamples[i];
-				}
-				meanExpr /= (float)m_trainExprSamples.size();
-
-				cv::Mat delta = meanExpr - meanNeutral;
-				float targetProj = (float)cv::norm(delta);
-
-				if (targetProj < 0.05f) {
+				cv::Mat meanNeutral, unitDir;
+				float targetProj = 0.0f;
+				if (!ComputeModelFromSamples(m_trainNeutralSamples, m_trainExprSamples, meanNeutral, unitDir, targetProj)) {
 					m_trainFailed = true;
 					m_trainActive = false;
 					m_trainPhase = TRAIN_IDLE;
@@ -1142,7 +1249,7 @@ void CExpressionManager::ProcessTrainingFrame(const cv::Mat& bgrImage, const Det
 					CustomExpression ce;
 					ce.name = m_trainName;
 					ce.meanNeutral = meanNeutral;
-					ce.unitDir = delta / targetProj;
+					ce.unitDir = unitDir;
 					ce.targetProj = targetProj;
 
 					bool replaced = false;
@@ -1183,20 +1290,21 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 
 	cv::Mat feat;
 	float probs[7] = { 0.0f };
+	float bs[52] = { 0.0f };
+	bool useBlendshapes = false;
 	bool ferValid = false;
 	float tiltDeg = 0.0f;
-	if (!ExtractFeatureVector(bgrImage, face, feat, probs, ferValid, tiltDeg))
-		return;
 
-	int bestIdx = 4; // neutral
-	float bestProb = 0.0f;
-	if (ferValid) {
-		for (int i = 0; i < 7; ++i) {
-			if (probs[i] > bestProb) {
-				bestProb = probs[i];
-				bestIdx = i;
-			}
+	if (m_ovEngine.IsReady()) {
+		float yawRatio = 0.0f, pitchRatio = 0.0f;
+		if (m_ovEngine.RunBlendshapes(bgrImage, face, bs, tiltDeg, yawRatio, pitchRatio)) {
+			BuildBlendshapeFeature(bs, tiltDeg, yawRatio, pitchRatio, feat);
+			useBlendshapes = true;
 		}
+	}
+	if (!useBlendshapes) {
+		if (!ExtractFeatureVector(bgrImage, face, feat, probs, ferValid, tiltDeg))
+			return;
 	}
 
 	const unsigned long nowMs = CTimeUtil::GetMiliCount();
@@ -1210,10 +1318,12 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 	{
 		wxCriticalSectionLocker lock(m_cs);
 
-		// Score all enabled custom expressions
+		// Score all enabled custom expressions matching current feature dimension
 		std::vector<float> customScores(m_customExpressions.size(), 0.0f);
 		wxString bestCustomName;
 		float bestCustomScore = 0.0f;
+		const float minCos = useBlendshapes ? 0.40f : 0.35f;
+		const float baseWeight = useBlendshapes ? 0.35f : 0.40f;
 		for (size_t c = 0; c < m_customExpressions.size(); ++c) {
 			const CustomExpression& ce = m_customExpressions[c];
 			if (!ce.enabled) continue;
@@ -1225,10 +1335,9 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 			float cosSim = (diffNorm > 1e-5f) ? (proj / diffNorm) : 0.0f;
 			float ratio = proj / ce.targetProj;
 			float score = 0.0f;
-			if (proj > 0.0f && cosSim >= 0.35f) {
-				score = ratio * (0.4f + 0.6f * cosSim);
-				if (score < 0.0f) score = 0.0f;
-				if (score > 1.0f) score = 1.0f;
+			if (proj > 0.0f && cosSim >= minCos) {
+				score = ratio * (baseWeight + (1.0f - baseWeight) * cosSim);
+				score = ClampFloat(score, 0.0f, 1.0f);
 			}
 			customScores[c] = score;
 			if (score > bestCustomScore) {
@@ -1237,30 +1346,41 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 			}
 		}
 
-		// Determine best active built-in FER expression (skipping disabled/deleted ones)
-		int bestActiveFerIdx = 4; // neutral
-		float bestActiveFerProb = 0.0f;
-		if (ferValid) {
+		// Determine best active built-in expression (skipping disabled/deleted ones)
+		wxString bestBuiltinLabel;
+		float bestBuiltinScore = 0.0f;
+		if (useBlendshapes) {
+			for (int e = 0; e < (int)EXPR_TILT_LEFT; ++e) {
+				if (m_builtinDeleted[e] || !m_builtinEnabled[e]) continue;
+				float s = ScoreBuiltinFromBlendshapes((EExpressionType)e, bs);
+				if (s > bestBuiltinScore) {
+					bestBuiltinScore = s;
+					bestBuiltinLabel = GetExpressionName((EExpressionType)e);
+				}
+			}
+		}
+		else if (ferValid) {
 			for (int fi = 0; fi < 7; ++fi) {
 				int exprType = ExprTypeFromFerIndex(fi);
 				if (exprType >= 0 && (m_builtinDeleted[exprType] || !m_builtinEnabled[exprType]))
 					continue;
-				if (probs[fi] > bestActiveFerProb) {
-					bestActiveFerProb = probs[fi];
-					bestActiveFerIdx = fi;
+				if (fi == 4) continue; // neutral
+				if (probs[fi] > bestBuiltinScore) {
+					bestBuiltinScore = probs[fi];
+					bestBuiltinLabel = wxString::FromUTF8(kFerNames[fi]);
 				}
 			}
 		}
 
 		m_liveValid = true;
 		m_liveTiltDeg = tiltDeg;
-		if (bestCustomScore >= 0.45f && (!ferValid || bestActiveFerIdx == 4 || bestCustomScore >= bestActiveFerProb)) {
+		if (bestCustomScore >= 0.45f && bestCustomScore >= bestBuiltinScore) {
 			m_liveLabel = bestCustomName;
 			m_liveConfPct = (int)(bestCustomScore * 100.0f + 0.5f);
 		}
-		else if (ferValid && bestActiveFerProb > 0.0f) {
-			m_liveLabel = wxString::FromUTF8(kFerNames[bestActiveFerIdx]);
-			m_liveConfPct = (int)(bestActiveFerProb * 100.0f + 0.5f);
+		else if (bestBuiltinScore >= 0.20f && !bestBuiltinLabel.IsEmpty()) {
+			m_liveLabel = bestBuiltinLabel;
+			m_liveConfPct = (int)(bestBuiltinScore * 100.0f + 0.5f);
 		}
 		else {
 			m_liveLabel = _T("-");
@@ -1291,6 +1411,10 @@ void CExpressionManager::ProcessFace(const cv::Mat& bgrImage, const DetectedFace
 			else if (r.expression == EXPR_TILT_RIGHT) {
 				float minDeg = 10.0f + ((float)r.minConfidencePct - 50.0f) * 0.25f;
 				detected = (tiltDeg <= -minDeg);
+			}
+			else if (useBlendshapes) {
+				float thresh = (float)r.minConfidencePct / 100.0f;
+				detected = (ScoreBuiltinFromBlendshapes(r.expression, bs) >= thresh);
 			}
 			else if (ferValid) {
 				int ferIdx = kFerIndexForExpr[r.expression];
@@ -1400,6 +1524,7 @@ void CExpressionManager::WriteProfileData(wxConfigBase* pConfObj)
 	pConfObj->SetPath(_T("expressions"));
 
 	pConfObj->Write(_T("enabled"), m_enabled);
+	pConfObj->Write(_T("computeDevice"), m_computeDevice);
 	pConfObj->Write(_T("count"), (long)m_rules.size());
 
 	for (size_t i = 0; i < m_rules.size(); ++i) {
@@ -1428,6 +1553,9 @@ void CExpressionManager::ReadProfileData(wxConfigBase* pConfObj)
 
 	bool enabled = false;
 	pConfObj->Read(_T("enabled"), &enabled, false);
+
+	wxString computeDevice;
+	pConfObj->Read(_T("computeDevice"), &computeDevice, wxEmptyString);
 
 	long count = 0;
 	pConfObj->Read(_T("count"), &count, 0);
@@ -1472,6 +1600,12 @@ void CExpressionManager::ReadProfileData(wxConfigBase* pConfObj)
 		wxCriticalSectionLocker lock(m_cs);
 		m_rules.clear();
 		m_enabled = enabled;
+		if (!computeDevice.IsEmpty()) {
+			m_computeDevice = computeDevice;
+		}
+	}
+	if (!computeDevice.IsEmpty()) {
+		m_ovEngine.SetPreferredDevice(computeDevice);
 	}
 	for (size_t i = 0; i < loaded.size(); ++i) {
 		AddRule(loaded[i]);

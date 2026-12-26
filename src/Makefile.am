@@ -26,6 +26,7 @@ noinst_HEADERS = wgetkey.h \
 	macromanager.h \
 	macroicon.h \
 	faceidentity.h \
+	openvinoengine.h \
 	sampleutils.h \
 	wsamplereviewdialog.h \
 	wfaceenrolldialog.h \
@@ -156,6 +157,7 @@ eviacam_SOURCES = wgetkey.cpp \
 	macromanager.cpp \
 	macroicon.cpp \
 	faceidentity.cpp \
+	openvinoengine.cpp \
 	sampleutils.cpp \
 	wsamplereviewdialog.cpp \
 	wfaceenrolldialog.cpp \

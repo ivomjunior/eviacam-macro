@@ -110,7 +110,21 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 	wxString profilePath = GetFaceProfilePath();
 	m_faceIdentity.LoadProfile(std::string(profilePath.mb_str(wxConvUTF8)));
 
-	// Load facial expression recognition ONNX model (runs only when user enables it)
+	// Initialize OpenVINO hardware engine (NPU / GPU / CPU) + MediaPipe 52 Blendshapes
+	wxString ovCacheDir = wxStandardPaths::Get().GetUserDataDir() + wxFileName::GetPathSeparator() + _T("ov_cache");
+	m_expressionManager.InitHardwareEngine(ovCacheDir);
+
+	wxString lmPath = dataDir + _T("/models/face_landmarks_detector.tflite");
+	wxString bsPath = dataDir + _T("/models/face_blendshapes.tflite");
+	if (!wxFileName::FileExists(lmPath))
+		lmPath = dataDir + _T("/face_landmarks_detector.tflite");
+	if (!wxFileName::FileExists(bsPath))
+		bsPath = dataDir + _T("/face_blendshapes.tflite");
+	m_expressionManager.LoadBlendshapeModels(
+		std::string(lmPath.mb_str(wxConvUTF8)),
+		std::string(bsPath.mb_str(wxConvUTF8)));
+
+	// Load facial expression recognition ONNX model (fallback when Blendshapes unavailable)
 	wxString ferPath = dataDir + _T("/models/facial_expression_recognition_mobilefacenet_2022july.onnx");
 	if (!wxFileName::FileExists(ferPath))
 		ferPath = dataDir + _T("/facial_expression_recognition_mobilefacenet_2022july.onnx");
