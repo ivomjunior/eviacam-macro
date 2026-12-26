@@ -54,6 +54,13 @@ inline float roundf(float x) { return (x-floorf(x))>0.5 ? ceilf(x) : floorf(x); 
 #include <assert.h>
 #include <string.h>
 #include "mousecontrol.h"
+#include "timeutil.h"
+
+static float OneEuroAlpha(float cutoffHz, float dt)
+{
+	float tau = 1.0f / (2.0f * 3.14159265f * cutoffHz);
+	return 1.0f / (1.0f + tau / dt);
+}
 
 // Mouse actions
 #define MOUSE_MOVE_ABS	0x8000		// Absolute motion
@@ -109,6 +116,10 @@ CMouseControl::CMouseControl (void* pDisplay)
 	m_minDeltaThreshold= 0.0f;
 	m_actualMotionWeight= 1.0f;
 	m_dxant= 0.0f; m_dyant= 0.0f;
+	m_dxPrevRaw= 0.0f; m_dyPrevRaw= 0.0f;
+	m_ddxFilt= 0.0f; m_ddyFilt= 0.0f;
+	m_subpixX= 0.0f; m_subpixY= 0.0f;
+	m_lastMoveMs= 0;
 
 	for (int i= 0; i< ACCEL_ARRAY_SIZE; i++) m_accelArray[i]= (float) 1;
 
@@ -290,14 +301,60 @@ float CMouseControl::MovePointerRel (float dx, float dy, int* dxRes, int* dyRes)
 {
 	OnDisplayChanged ();
 
+	// Compute frame delta time for adaptive One-Euro filter
+	unsigned long nowMs = CTimeUtil::GetMiliCount();
+	float dt = 1.0f / 30.0f;
+	if (m_lastMoveMs != 0 && nowMs > m_lastMoveMs) {
+		float elapsed = (float)(nowMs - m_lastMoveMs) / 1000.0f;
+		if (elapsed >= 0.005f && elapsed <= 0.2f) {
+			dt = elapsed;
+		}
+	}
+	m_lastMoveMs = nowMs;
+
 	// Apply factors
 	dx*= m_fDx;
 	dy*= m_fDy;
 
-	// Low-pass filter	
-	dx= dx * (1.0f - m_actualMotionWeight) + m_dxant * m_actualMotionWeight;
-	dy= dy * (1.0f - m_actualMotionWeight) + m_dyant * m_actualMotionWeight;
-	m_dxant= dx; m_dyant= dy;
+	// Adaptive One-Euro filter mapped from Smoothness (0..8)
+	if (m_actualMotionWeight > 0.001f) {
+		float rawDx = dx;
+		float rawDy = dy;
+
+		float sNorm = m_actualMotionWeight / 0.9542425f;
+		if (sNorm < 0.0f) sNorm = 0.0f;
+		if (sNorm > 1.0f) sNorm = 1.0f;
+
+		float minCutoff = 4.5f - 3.9f * sNorm;
+		float beta = 0.015f + 0.025f * (1.0f - sNorm);
+		const float dCutoff = 1.0f;
+
+		float ddx = (rawDx - m_dxPrevRaw) / dt;
+		float ddy = (rawDy - m_dyPrevRaw) / dt;
+		float alphaD = OneEuroAlpha(dCutoff, dt);
+		m_ddxFilt = alphaD * ddx + (1.0f - alphaD) * m_ddxFilt;
+		m_ddyFilt = alphaD * ddy + (1.0f - alphaD) * m_ddyFilt;
+
+		float speedMag = (float)::sqrt(m_ddxFilt * m_ddxFilt + m_ddyFilt * m_ddyFilt);
+		float cutoff = minCutoff + beta * speedMag;
+		float alpha = OneEuroAlpha(cutoff, dt);
+
+		dx = alpha * rawDx + (1.0f - alpha) * m_dxant;
+		dy = alpha * rawDy + (1.0f - alpha) * m_dyant;
+
+		m_dxant = dx;
+		m_dyant = dy;
+		m_dxPrevRaw = rawDx;
+		m_dyPrevRaw = rawDy;
+	}
+	else {
+		m_dxant = dx;
+		m_dyant = dy;
+		m_dxPrevRaw = dx;
+		m_dyPrevRaw = dy;
+		m_ddxFilt = 0.0f;
+		m_ddyFilt = 0.0f;
+	}
 
 	// Acceleration
 	float distance= (float) ::sqrt (dx * dx + dy * dy);
@@ -310,9 +367,27 @@ float CMouseControl::MovePointerRel (float dx, float dy, int* dxRes, int* dyRes)
 	// Apply delta threshold
 	if (-m_minDeltaThreshold < dx && dx < m_minDeltaThreshold) dx= 0.0f;
 	if (-m_minDeltaThreshold < dy && dy < m_minDeltaThreshold) dy= 0.0f;
-	
-	int idx= (int) roundf(dx);
-	int idy= (int) roundf(dy);
+
+	// Sub-pixel remainder accumulation for smooth slow movements without drift when still
+	int idx = 0;
+	if (dx == 0.0f) {
+		m_subpixX = 0.0f;
+	}
+	else {
+		dx += m_subpixX;
+		idx = (int) roundf(dx);
+		m_subpixX = dx - (float)idx;
+	}
+
+	int idy = 0;
+	if (dy == 0.0f) {
+		m_subpixY = 0.0f;
+	}
+	else {
+		dy += m_subpixY;
+		idy = (int) roundf(dy);
+		m_subpixY = dy - (float)idy;
+	}
 	int mouseX, mouseY;
 	if (m_enabledRestrictedWorkingArea && !m_enabledWrapPointer) {
 		GetPointerLocation (mouseX, mouseY);

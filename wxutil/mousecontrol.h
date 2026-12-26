@@ -123,6 +123,11 @@ private:
 	float m_fDx, m_fDy;
 	float m_minDeltaThreshold;
 	float m_dxant, m_dyant;
+	// Adaptive One-Euro filter state & sub-pixel remainder
+	float m_dxPrevRaw, m_dyPrevRaw;
+	float m_ddxFilt, m_ddyFilt;
+	float m_subpixX, m_subpixY;
+	unsigned long m_lastMoveMs;
 	// Motion low pass filter (relative motion)
 	float m_actualMotionWeight;
 	bool m_enabledRestrictedWorkingArea;

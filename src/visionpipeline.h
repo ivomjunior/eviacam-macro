@@ -94,9 +94,13 @@ private:
 
 	// Face location detection
 	cv::Rect m_faceLocation;
-	int m_faceLocationStatus; // 0 -> not available, 1 -> available
+	int m_faceLocationStatus; // 0 -> none, 1 -> hard lock/re-acquire, 2 -> gentle drift correction
+	bool m_faceLocked;
+	cv::Rect2f m_lockedFaceBox;
+	unsigned long m_lastFaceConfirmMs;
+	int m_lowCornersFrames;
 
-	enum { NUM_CORNERS = 20 };
+	enum { NUM_CORNERS = 35, MIN_CORNERS = 15 };
     std::vector<cv::Point2f> m_corners;
 	
 	int PreprocessImage ();

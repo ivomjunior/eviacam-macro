@@ -31,6 +31,8 @@
 #include <opencv2/video/tracking.hpp>
 
 #include <math.h>
+#include <cmath>
+#include <algorithm>
 #include <wx/msgdlg.h>
 #include <wx/stdpaths.h>
 
@@ -67,7 +69,11 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 // we use it because we need a timeout based wait call. The associated mutex
 // is not used at all.
 , m_condition(m_mutex)
-, m_faceLocationStatus(0) // 0 -> not available, 1 -> available
+, m_faceLocationStatus(0) // 0 -> none, 1 -> hard lock/re-acquire, 2 -> gentle drift correction
+, m_faceLocked(false)
+, m_lockedFaceBox()
+, m_lastFaceConfirmMs(0)
+, m_lowCornersFrames(0)
 {
 	InitDefaults();
 
@@ -157,18 +163,143 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 void CVisionPipeline::ComputeFaceTrackArea (const cv::Mat& image)
 {
 	if (!m_trackFace) return;
-	if (m_faceLocationStatus) return;	// Already available
+	if (image.empty() || image.cols < 20 || image.rows < 20) return;
 
+	bool locked = false;
+	cv::Rect2f lockedBox;
+	unsigned long lastConfirmMs = 0;
+	int currentStatus = 0;
+
+	m_imageCopyMutex.Enter();
+	locked = m_faceLocked;
+	lockedBox = m_lockedFaceBox;
+	lastConfirmMs = m_lastFaceConfirmMs;
+	currentStatus = m_faceLocationStatus;
+	m_imageCopyMutex.Leave();
+
+	if (currentStatus != 0) return; // Pending update not yet consumed by tracker
+
+	const unsigned long nowMs = CTimeUtil::GetMiliCount();
 	std::vector<Rect> faces;
 
+	// Helper lambdas for safe clamping inside ComputeFaceTrackArea
+	auto clampRect = [](const cv::Rect2f& r, int imgW, int imgH) -> cv::Rect {
+		float x1 = (std::max)(0.0f, r.x);
+		float y1 = (std::max)(0.0f, r.y);
+		float x2 = (std::min)((float)imgW, r.x + r.width);
+		float y2 = (std::min)((float)imgH, r.y + r.height);
+		int ix1 = (int)floorf(x1);
+		int iy1 = (int)floorf(y1);
+		int ix2 = (int)ceilf(x2);
+		int iy2 = (int)ceilf(y2);
+		ix1 = (std::max)(0, (std::min)(ix1, imgW - 1));
+		iy1 = (std::max)(0, (std::min)(iy1, imgH - 1));
+		ix2 = (std::max)(ix1 + 1, (std::min)(ix2, imgW));
+		iy2 = (std::max)(iy1 + 1, (std::min)(iy2, imgH));
+		return cv::Rect(ix1, iy1, ix2 - ix1, iy2 - iy1);
+	};
+
+	// Case 1: already locked onto the user's face -> search locally only
+	if (locked && lockedBox.width >= 20.0f && lockedBox.height >= 20.0f) {
+		cv::Rect2f expanded(
+			lockedBox.x - 0.6f * lockedBox.width,
+			lockedBox.y - 0.6f * lockedBox.height,
+			lockedBox.width * 2.2f,
+			lockedBox.height * 2.2f);
+		cv::Rect searchRoi = clampRect(expanded, image.cols, image.rows);
+
+		if (searchRoi.width >= 55 && searchRoi.height >= 55) {
+			m_faceCascade.detectMultiScale(
+				image(searchRoi), faces, 1.2, 3,
+				cv::CASCADE_DO_CANNY_PRUNING,
+				cv::Size(55, 55));
+
+			const float refCx = lockedBox.x + lockedBox.width * 0.5f;
+			const float refCy = lockedBox.y + lockedBox.height * 0.5f;
+			const float maxDim = (std::max)(lockedBox.width, lockedBox.height);
+			const float maxDist = 0.45f * maxDim;
+
+			int bestIdx = -1;
+			float bestCost = 1e9f;
+			cv::Rect bestFace;
+
+			for (size_t i = 0; i < faces.size(); ++i) {
+				cv::Rect cand(
+					faces[i].x + searchRoi.x,
+					faces[i].y + searchRoi.y,
+					faces[i].width,
+					faces[i].height);
+				float candCx = cand.x + cand.width * 0.5f;
+				float candCy = cand.y + cand.height * 0.5f;
+				float dist = (float)std::hypot(candCx - refCx, candCy - refCy);
+				if (dist > maxDist) continue;
+
+				float wRatio = (float)cand.width / lockedBox.width;
+				float hRatio = (float)cand.height / lockedBox.height;
+				if (wRatio < 0.65f || wRatio > 1.50f || hRatio < 0.65f || hRatio > 1.50f) continue;
+
+				float normDist = dist / maxDim;
+				float sizeDiff = std::fabs(wRatio - 1.0f) + std::fabs(hRatio - 1.0f);
+				float cost = normDist + 0.5f * sizeDiff;
+				if (cost < bestCost) {
+					bestCost = cost;
+					bestIdx = (int)i;
+					bestFace = cand;
+				}
+			}
+
+			if (bestIdx >= 0) {
+				m_imageCopyMutex.Enter();
+				m_faceLocation = bestFace;
+				m_faceLocationStatus = 2; // gentle drift correction
+				m_lastFaceConfirmMs = CTimeUtil::GetMiliCount();
+				m_imageCopyMutex.Leave();
+
+				m_waitTime.Reset();
+				m_trackAreaTimeout.Reset();
+				return;
+			}
+		}
+
+		// Grace period: let optical flow keep tracking smoothly during head turns/tilts
+		if (nowMs >= lastConfirmMs && (nowMs - lastConfirmMs) < 3000UL) {
+			return;
+		}
+	}
+
+	// Case 2: not locked (or local confirmation expired >= 3000 ms) -> full-frame re-acquire
+	faces.clear();
 	m_faceCascade.detectMultiScale(
-		image, faces, 1.5, 2,
-		cv::CASCADE_FIND_BIGGEST_OBJECT | cv::CASCADE_DO_CANNY_PRUNING,
+		image, faces, 1.2, 3,
+		cv::CASCADE_DO_CANNY_PRUNING,
 		cv::Size(65, 65));
-	
-	if (faces.size()> 0) {
-		m_faceLocation = faces[0];
-		m_faceLocationStatus = 1;
+
+	if (!faces.empty()) {
+		const bool hasPrevBox = (lockedBox.width >= 20.0f && lockedBox.height >= 20.0f);
+		const float refCx = hasPrevBox ? (lockedBox.x + lockedBox.width * 0.5f) : (image.cols * 0.5f);
+		const float refCy = hasPrevBox ? (lockedBox.y + lockedBox.height * 0.5f) : (image.rows * 0.5f);
+		const float frameDiag = (float)std::hypot((float)image.cols, (float)image.rows);
+
+		int bestIdx = 0;
+		float bestScore = -1.0f;
+		for (size_t i = 0; i < faces.size(); ++i) {
+			float candCx = faces[i].x + faces[i].width * 0.5f;
+			float candCy = faces[i].y + faces[i].height * 0.5f;
+			float normDist = (float)std::hypot(candCx - refCx, candCy - refCy) / (frameDiag > 1.0f ? frameDiag : 1.0f);
+			float area = (float)(faces[i].width * faces[i].height);
+			float score = area / (1.0f + 2.0f * normDist);
+			if (score > bestScore) {
+				bestScore = score;
+				bestIdx = (int)i;
+			}
+		}
+
+		m_imageCopyMutex.Enter();
+		m_faceLocation = faces[bestIdx];
+		m_faceLocationStatus = 1; // hard lock / re-acquire
+		m_faceLocked = true;
+		m_lastFaceConfirmMs = CTimeUtil::GetMiliCount();
+		m_imageCopyMutex.Leave();
 
 		m_waitTime.Reset();
 		m_trackAreaTimeout.Reset();
@@ -181,148 +312,249 @@ bool CVisionPipeline::IsFaceDetected () const
 }
 
 static 
-void DrawCorners(cv::Mat& image, const std::vector<Point2f> corners, const cv::Scalar color) {
-	for (int i = 0; i < corners.size(); i++)
+void DrawCorners(cv::Mat& image, const std::vector<Point2f>& corners, const cv::Scalar& color) {
+	for (size_t i = 0; i < corners.size(); i++)
 		cv::circle(image, corners[i], 1, color);
+}
+
+static cv::Rect2f ClampRect2fToImage(const cv::Rect2f& r, int imgW, int imgH) {
+	cv::Rect2f out = r;
+	if (out.width < 8.0f) out.width = 8.0f;
+	if (out.height < 8.0f) out.height = 8.0f;
+	if (out.width > (float)imgW) out.width = (float)imgW;
+	if (out.height > (float)imgH) out.height = (float)imgH;
+	if (out.x < 0.0f) out.x = 0.0f;
+	if (out.y < 0.0f) out.y = 0.0f;
+	if (out.x + out.width > (float)imgW) out.x = (float)imgW - out.width;
+	if (out.y + out.height > (float)imgH) out.y = (float)imgH - out.height;
+	return out;
+}
+
+static cv::Rect ClampRectToImage(const cv::Rect2f& r, int imgW, int imgH) {
+	if (imgW < 8 || imgH < 8) return cv::Rect(0, 0, 0, 0);
+	cv::Rect2f cf = ClampRect2fToImage(r, imgW, imgH);
+	int x = (int)floorf(cf.x);
+	int y = (int)floorf(cf.y);
+	int w = (int)ceilf(cf.x + cf.width) - x;
+	int h = (int)ceilf(cf.y + cf.height) - y;
+	x = (std::max)(0, (std::min)(x, imgW - 8));
+	y = (std::max)(0, (std::min)(y, imgH - 8));
+	w = (std::max)(8, (std::min)(w, imgW - x));
+	h = (std::max)(8, (std::min)(h, imgH - y));
+	return cv::Rect(x, y, w, h);
+}
+
+static float ComputeMedian(std::vector<float>& vals) {
+	if (vals.empty()) return 0.0f;
+	size_t n = vals.size();
+	size_t mid = n / 2;
+	std::nth_element(vals.begin(), vals.begin() + mid, vals.end());
+	float med = vals[mid];
+	if ((n % 2) == 0) {
+		std::nth_element(vals.begin(), vals.begin() + (mid - 1), vals.begin() + mid);
+		med = 0.5f * (med + vals[mid - 1]);
+	}
+	return med;
 }
 
 void CVisionPipeline::NewTracker(cv::Mat &image, float &xVel, float &yVel)
 {
+	if (image.empty() || image.cols < 16 || image.rows < 16) {
+		xVel = yVel = 0.0f;
+		return;
+	}
+
 	cv::Rect2f trackArea;
 	bool updateFeatures = false;
 
-	// Face location has been updated?
-	if (m_faceLocationStatus) {
+	if (m_faceLocationStatus == 1) {
+		// Hard lock / initial acquisition
 		trackArea = m_faceLocation;
 		m_faceLocationStatus = 0;
 		updateFeatures = true;
+		m_lowCornersFrames = 0;
 	}
 	else {
 		cv::Rect box;
 		m_trackArea.GetBoxImg(image, box);
 		trackArea = box;
-				
-        // Need to update corners?
-		if (m_corners.size()< NUM_CORNERS) updateFeatures = true;
-	}	
+
+		if (m_faceLocationStatus == 2) {
+			// Gentle drift correction while locked (keep existing corners!)
+			const float alpha = 0.2f;
+			trackArea.x = trackArea.x * (1.0f - alpha) + (float)m_faceLocation.x * alpha;
+			trackArea.y = trackArea.y * (1.0f - alpha) + (float)m_faceLocation.y * alpha;
+			trackArea.width = trackArea.width * (1.0f - alpha) + (float)m_faceLocation.width * alpha;
+			trackArea.height = trackArea.height * (1.0f - alpha) + (float)m_faceLocation.height * alpha;
+			m_faceLocationStatus = 0;
+		}
+
+		if ((int)m_corners.size() < MIN_CORNERS) {
+			updateFeatures = true;
+		}
+	}
+
+	trackArea = ClampRect2fToImage(trackArea, image.cols, image.rows);
 
 	if (updateFeatures) {
-		// 
-		// Set smaller area to extract features to track
-		//
-		#define SMALL_AREA_RATIO 0.4f
+		// Rigid upper-central zone (nose bridge / inner eyes; avoids blinking & mouth motion)
+		cv::Rect2f featuresArea(
+			trackArea.x + trackArea.width * 0.275f,
+			trackArea.y + trackArea.height * 0.22f,
+			trackArea.width * 0.45f,
+			trackArea.height * 0.40f);
+		cv::Rect fRect = ClampRectToImage(featuresArea, image.cols, image.rows);
 
-		cv::Rect2f featuresTrackArea;
-		featuresTrackArea.x = trackArea.x + 
-			trackArea.width * ((1.0f - SMALL_AREA_RATIO) / 2.0f);
-		featuresTrackArea.y = trackArea.y + 
-			trackArea.height * ((1.0f - SMALL_AREA_RATIO) / 2.0f);
-		featuresTrackArea.width = trackArea.width * SMALL_AREA_RATIO;
-		featuresTrackArea.height = trackArea.height * SMALL_AREA_RATIO;
+		if (fRect.width >= 8 && fRect.height >= 8) {
+			cv::Mat featImg = m_imgPrev(fRect);
+			const double qualityLevel = 0.005;
+			const double minDistance = 3.0;
 
-		//
-		// Find features to track
-		//
-		#define QUALITY_LEVEL  0.001   // 0.01
-		#define MIN_DISTANTE 2
-
-        cv::Mat prevImg = m_imgPrev(featuresTrackArea);
-		
-        goodFeaturesToTrack(prevImg, m_corners, NUM_CORNERS, QUALITY_LEVEL, MIN_DISTANTE);
-        TermCriteria termcrit(TermCriteria::COUNT|TermCriteria::EPS,20,0.03);
-        if (m_corners.size()) {
-		    cornerSubPix(prevImg, m_corners, Size(5, 5), Size(-1, -1), termcrit);
-        }
-		
-		//
-		// Update features location
-		//
-		for (int i = 0; i < m_corners.size(); i++) {
-			m_corners[i].x += featuresTrackArea.x;
-			m_corners[i].y += featuresTrackArea.y;
+			m_corners.clear();
+			goodFeaturesToTrack(featImg, m_corners, NUM_CORNERS, qualityLevel, minDistance);
+			if (!m_corners.empty()) {
+				TermCriteria subTerm(TermCriteria::COUNT | TermCriteria::EPS, 20, 0.03);
+				cornerSubPix(featImg, m_corners, Size(5, 5), Size(-1, -1), subTerm);
+				for (size_t i = 0; i < m_corners.size(); ++i) {
+					m_corners[i].x += (float)fRect.x;
+					m_corners[i].y += (float)fRect.y;
+				}
+			}
 		}
 	}
 
 	if (slog_get_priority() >= SLOG_PRIO_DEBUG) {
-	    DrawCorners(image, m_corners, cv::Scalar(255, 0, 0));
-    }
-
-	//
-	// Track corners
-	//
-    cv::Mat prevImg = m_imgPrev(trackArea);
-    cv::Mat currImg = m_imgCurr(trackArea);
-
-	// Update corners location for the new ROI
-	for (int i = 0; i < m_corners.size(); i++) {
-		m_corners[i].x -= trackArea.x;
-		m_corners[i].y -= trackArea.y;
+		DrawCorners(image, m_corners, cv::Scalar(255, 0, 0));
 	}
 
-	vector<Point2f> new_corners;
-	vector<uchar> status;
-    vector<float> err;
-    TermCriteria termcrit(TermCriteria::COUNT|TermCriteria::EPS,14,0.03);
-    if (m_corners.size()) {
-        calcOpticalFlowPyrLK(
-            prevImg, currImg, m_corners, new_corners, status, err, Size(11, 11), 0, termcrit);
-    }
+	// Track corners with multi-scale Pyramid LK + Forward-Backward verification
+	cv::Rect roiRect = ClampRectToImage(trackArea, image.cols, image.rows);
+	float dx = 0.0f, dy = 0.0f;
+	int inliers = 0;
 
-	//
-	// Accumulate motion (TODO: remove outliers?)
-	//	
-	int valid_corners = 0;
-	float dx = 0, dy = 0;
+	if (roiRect.width >= 8 && roiRect.height >= 8 && !m_corners.empty()) {
+		cv::Mat prevROI = m_imgPrev(roiRect);
+		cv::Mat currROI = m_imgCurr(roiRect);
 
-	for (int i = 0; i< m_corners.size(); i++) {
-		if (status[i] &&
-			m_corners[i].x >= 0 &&
-			m_corners[i].x < trackArea.width &&
-			m_corners[i].y >= 0 &&
-			m_corners[i].y < trackArea.height) {
-			dx += m_corners[i].x - new_corners[i].x;
-			dy += m_corners[i].y - new_corners[i].y;
+		std::vector<Point2f> roiCorners;
+		roiCorners.reserve(m_corners.size());
+		for (size_t i = 0; i < m_corners.size(); ++i) {
+			float rx = m_corners[i].x - (float)roiRect.x;
+			float ry = m_corners[i].y - (float)roiRect.y;
+			if (rx >= 0.0f && rx < (float)roiRect.width && ry >= 0.0f && ry < (float)roiRect.height) {
+				roiCorners.push_back(Point2f(rx, ry));
+			}
+		}
 
-			// Update corner location, relative to full `image`
-			new_corners[i].x += trackArea.x;
-			new_corners[i].y += trackArea.y;
+		if (!roiCorners.empty()) {
+			std::vector<Point2f> fwdCorners, bwdCorners;
+			std::vector<uchar> fwdStatus, bwdStatus;
+			std::vector<float> fwdErr, bwdErr;
+			TermCriteria termcrit(TermCriteria::COUNT | TermCriteria::EPS, 20, 0.03);
 
-			// Save new corner location
-			m_corners[valid_corners++] = new_corners[i];
+			calcOpticalFlowPyrLK(
+				prevROI, currROI, roiCorners, fwdCorners, fwdStatus, fwdErr,
+				Size(15, 15), 2, termcrit);
+			calcOpticalFlowPyrLK(
+				currROI, prevROI, fwdCorners, bwdCorners, bwdStatus, bwdErr,
+				Size(15, 15), 2, termcrit);
+
+			std::vector<float> candDx, candDy;
+			std::vector<Point2f> candPts;
+			candDx.reserve(roiCorners.size());
+			candDy.reserve(roiCorners.size());
+			candPts.reserve(roiCorners.size());
+
+			for (size_t i = 0; i < roiCorners.size(); ++i) {
+				if (!fwdStatus[i] || !bwdStatus[i]) continue;
+				if (fwdCorners[i].x < 0.0f || fwdCorners[i].x >= (float)roiRect.width ||
+					fwdCorners[i].y < 0.0f || fwdCorners[i].y >= (float)roiRect.height) continue;
+
+				float fbErr = (float)std::hypot(
+					roiCorners[i].x - bwdCorners[i].x,
+					roiCorners[i].y - bwdCorners[i].y);
+				if (fbErr >= 1.5f) continue;
+
+				candDx.push_back(roiCorners[i].x - fwdCorners[i].x);
+				candDy.push_back(roiCorners[i].y - fwdCorners[i].y);
+				candPts.push_back(Point2f(
+					fwdCorners[i].x + (float)roiRect.x,
+					fwdCorners[i].y + (float)roiRect.y));
+			}
+
+			// Median + MAD outlier rejection
+			m_corners.clear();
+			if (!candDx.empty()) {
+				std::vector<float> tmpX = candDx;
+				std::vector<float> tmpY = candDy;
+				float medX = ComputeMedian(tmpX);
+				float medY = ComputeMedian(tmpY);
+
+				std::vector<float> residuals;
+				residuals.reserve(candDx.size());
+				for (size_t k = 0; k < candDx.size(); ++k) {
+					residuals.push_back((float)std::hypot(candDx[k] - medX, candDy[k] - medY));
+				}
+				std::vector<float> tmpRes = residuals;
+				float mad = ComputeMedian(tmpRes);
+				float threshold = (std::max)(1.5f, 2.5f * mad);
+
+				for (size_t k = 0; k < candDx.size(); ++k) {
+					if (residuals[k] <= threshold) {
+						dx += candDx[k];
+						dy += candDy[k];
+						m_corners.push_back(candPts[k]);
+						++inliers;
+					}
+				}
+			}
+		}
+		else {
+			m_corners.clear();
 		}
 	}
-    m_corners.resize(valid_corners);
+	else {
+		m_corners.clear();
+	}
 
-	if (valid_corners) {
-		dx = dx / (float) valid_corners;
-		dy = dy / (float) valid_corners;
-
-		xVel = 2.0 * dx;
-		yVel = 2.0 * -dy;
+	if (inliers > 0) {
+		dx /= (float)inliers;
+		dy /= (float)inliers;
+		xVel = 2.0f * dx;
+		yVel = 2.0f * -dy;
 	}
 	else {
-		xVel = yVel = 0;
+		dx = dy = 0.0f;
+		xVel = yVel = 0.0f;
 	}
 
-	//
+	// Track lost-corner safety so detector can re-acquire if user really leaves
+	if (inliers < 5) {
+		++m_lowCornersFrames;
+		if (m_lowCornersFrames >= 10) {
+			m_faceLocked = false;
+			m_lowCornersFrames = 0;
+		}
+	}
+	else {
+		m_lowCornersFrames = 0;
+	}
+
 	// Update tracking area location
-	//
 	if (m_trackFace) {
 		trackArea.x -= dx;
 		trackArea.y -= dy;
+		trackArea = ClampRect2fToImage(trackArea, image.cols, image.rows);
+		m_lockedFaceBox = trackArea;
 	}
-	
-	//
+
 	// Update visible tracking area
-	//
 	m_trackArea.SetSizeImg(image, cvRound(trackArea.width), cvRound(trackArea.height));
-	m_trackArea.SetCenterImg(image, 
+	m_trackArea.SetCenterImg(image,
 		cvRound(trackArea.x + trackArea.width / 2.0f),
 		cvRound(trackArea.y + trackArea.height / 2.0f));
 
-	//
-	// Draw corners
-	//
+	// Draw inlier corners
 	DrawCorners(image, m_corners, cv::Scalar(0, 255, 0));
 }
 
@@ -418,7 +650,7 @@ void CVisionPipeline::SetThreadPeriod (int value)
 			m_threadPeriod= LOWEST;
 			break;
 		case LOW:
-			m_threadPeriod= LOWEST;
+			m_threadPeriod= LOW;
 			break;
 		case HIGH:
 			m_threadPeriod= HIGH;
