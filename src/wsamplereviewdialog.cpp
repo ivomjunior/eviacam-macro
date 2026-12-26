@@ -18,6 +18,7 @@
 
 #include <wx/button.h>
 #include <wx/checkbox.h>
+#include <wx/gauge.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/statbmp.h>
@@ -361,9 +362,10 @@ void WSampleReviewDialog::RebuildGrid()
 			cell->Add(sb, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, 3);
 
 			int chkId = ID_REVIEW_CHECK_BASE + (int)m_items.size();
-			item.chk = new wxCheckBox(m_gridScroll, chkId, item.label);
-			item.chk->Bind(wxEVT_CHECKBOX, &WSampleReviewDialog::OnCheckChanged, this);
-			sb->Bind(wxEVT_LEFT_UP, [chkPtr = item.chk, this](wxMouseEvent&) {
+			wxCheckBox* chkPtr = new wxCheckBox(m_gridScroll, chkId, item.label);
+			item.chk = chkPtr;
+			chkPtr->Bind(wxEVT_CHECKBOX, &WSampleReviewDialog::OnCheckChanged, this);
+			sb->Bind(wxEVT_LEFT_UP, [chkPtr, this](wxMouseEvent&) {
 				chkPtr->SetValue(!chkPtr->GetValue());
 				UpdateRetakeButtonState();
 			});
@@ -394,9 +396,10 @@ void WSampleReviewDialog::RebuildGrid()
 			cell->Add(sb, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, 3);
 
 			int chkId = ID_REVIEW_CHECK_BASE + (int)m_items.size();
-			item.chk = new wxCheckBox(m_gridScroll, chkId, item.label);
-			item.chk->Bind(wxEVT_CHECKBOX, &WSampleReviewDialog::OnCheckChanged, this);
-			sb->Bind(wxEVT_LEFT_UP, [chkPtr = item.chk, this](wxMouseEvent&) {
+			wxCheckBox* chkPtr = new wxCheckBox(m_gridScroll, chkId, item.label);
+			item.chk = chkPtr;
+			chkPtr->Bind(wxEVT_CHECKBOX, &WSampleReviewDialog::OnCheckChanged, this);
+			sb->Bind(wxEVT_LEFT_UP, [chkPtr, this](wxMouseEvent&) {
 				chkPtr->SetValue(!chkPtr->GetValue());
 				UpdateRetakeButtonState();
 			});
@@ -420,9 +423,10 @@ void WSampleReviewDialog::RebuildGrid()
 			cell->Add(sb, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, 3);
 
 			int chkId = ID_REVIEW_CHECK_BASE + (int)m_items.size();
-			item.chk = new wxCheckBox(m_gridScroll, chkId, item.label);
-			item.chk->Bind(wxEVT_CHECKBOX, &WSampleReviewDialog::OnCheckChanged, this);
-			sb->Bind(wxEVT_LEFT_UP, [chkPtr = item.chk, this](wxMouseEvent&) {
+			wxCheckBox* chkPtr = new wxCheckBox(m_gridScroll, chkId, item.label);
+			item.chk = chkPtr;
+			chkPtr->Bind(wxEVT_CHECKBOX, &WSampleReviewDialog::OnCheckChanged, this);
+			sb->Bind(wxEVT_LEFT_UP, [chkPtr, this](wxMouseEvent&) {
 				chkPtr->SetValue(!chkPtr->GetValue());
 				UpdateRetakeButtonState();
 			});
