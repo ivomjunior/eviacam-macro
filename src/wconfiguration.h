@@ -36,6 +36,7 @@
 #include "wx/listbook.h"
 #include "wx/notebook.h"
 #include "wx/spinctrl.h"
+#include "wx/timer.h"
 ////@end includes
 
 #include <wx/dialog.h>
@@ -103,6 +104,14 @@ class wxScrolledWindow;
 #define ID_CHECKBOX_ONLY_MY_FACE 10137
 #define ID_BUTTON_ENROLL_FACE 10138
 #define ID_BUTTON_CLEAR_FACE 10139
+#define ID_CHECKBOX_TRAINED_MOTION 10140
+#define ID_BUTTON_TRAIN_MOTION 10141
+#define ID_BUTTON_RESET_MOTION 10142
+#define ID_PANEL_EXPRESSIONS 10143
+#define ID_CHECKBOX_ENABLE_EXPRESSIONS 10144
+#define ID_SCROLLED_EXPRESSIONS 10145
+#define ID_BUTTON_ADD_EXPR 10146
+#define ID_EXPR_LIVE_TIMER 10147
 #define ID_CHECKBOX_AUTOHIDE 10113
 #define ID_STATICBOX_GESTURE_CLICK 10008
 #define ID_CHECKBOX 10034
@@ -364,6 +373,22 @@ private:
 	void OnMacroAltTabClick( wxCommandEvent& event );
 	void OnMacroRemoveClick( wxCommandEvent& event );
 
+	void OnCheckboxTrainedMotionClick( wxCommandEvent& event );
+	void OnButtonTrainMotionClick( wxCommandEvent& event );
+	void OnButtonResetMotionClick( wxCommandEvent& event );
+
+	void OnCheckboxEnableExpressionsClick( wxCommandEvent& event );
+	void OnAddExprClick( wxCommandEvent& event );
+	void OnExprTypeSelected( wxCommandEvent& event );
+	void OnExprKeyCountSelected( wxCommandEvent& event );
+	void OnExprKeyChoiceSelected( wxCommandEvent& event );
+	void OnExprCaptureClick( wxCommandEvent& event );
+	void OnExprModeSelected( wxCommandEvent& event );
+	void OnExprConfUpdated( wxSpinEvent& event );
+	void OnExprHoldUpdated( wxSpinEvent& event );
+	void OnExprRemoveClick( wxCommandEvent& event );
+	void OnExprLiveTimer( wxTimerEvent& event );
+
 ////@begin WConfiguration member function declarations
 
     /// Retrieves bitmap resources
@@ -376,6 +401,9 @@ private:
 	void CreateHotkey (const eviacam::HotKey& kc, wxWindow* parent, wxSizer* sizer);
 	void RebuildMacrosUI ();
 	void UpdateFaceIdentityUI ();
+	void UpdateTrainedMotionUI ();
+	void RebuildExpressionsUI ();
+	void UpdateExprLiveLabel ();
 
     /// Should we show tooltips?
     static bool ShowToolTips();
@@ -398,6 +426,10 @@ private:
     wxSpinCtrl* m_spinSmoothness;
     wxSpinCtrl* m_spinEasyStop;
     wxButton* m_buttonCalibrateMotion;
+    wxCheckBox* m_chkTrainedMotion;
+    wxButton* m_btnTrainMotion;
+    wxButton* m_btnResetMotion;
+    wxStaticText* m_staticTrainedMotionStatus;
     wxCheckBox* m_chkEnabledWorkspace;
     wxSpinCtrl* m_spin_top_workspace;
     wxSpinCtrl* m_spin_left_workspace;
@@ -464,6 +496,13 @@ private:
     wxScrolledWindow* m_macrosScroll;
     wxBoxSizer* m_macrosSizer;
     wxButton* m_btnAddMacro;
+    wxPanel* m_panelExpressions;
+    wxCheckBox* m_chkEnableExpressions;
+    wxStaticText* m_staticExprLive;
+    wxScrolledWindow* m_exprScroll;
+    wxBoxSizer* m_exprSizer;
+    wxButton* m_btnAddExpr;
+    wxTimer m_exprLiveTimer;
 #if defined(__WXGTK__)
     wxCheckBox* m_chkStartup;
 #endif

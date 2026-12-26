@@ -28,6 +28,8 @@
 #include "configbase.h"
 #include "wwizardmanager.h"
 #include "hotkeymanager.h"
+#include <vector>
+#include <utility>
 
 namespace cv {
 	class Mat;
@@ -69,6 +71,10 @@ public:
 		m_motionCalibrationEnabled= value;
 	}
 	bool StartMotionCalibration (void);
+
+	void SetMotionTrainMode(bool enabled);
+	bool GetMotionTrainMode() const { return m_motionTrainEnabled; }
+	void PopMotionTrainSamples(std::vector< std::pair<float, float> >& outSamples);
 	
 	const bool GetRunWizardAtStartup () const {	return m_runWizardAtStartup; }
 	void SetRunWizardAtStartup (bool value) { m_runWizardAtStartup= value; }
@@ -189,6 +195,10 @@ private:
 	wxString m_onScreenKeyboardCommand;
 	float m_frameRate;
 	bool m_motionCalibrationEnabled;
+	volatile bool m_motionTrainEnabled;
+	wxCriticalSection m_motionTrainMutex;
+	std::vector< std::pair<float, float> > m_motionTrainSamples;
+	bool m_finalized;
 	bool m_runWizardAtStartup;
 	bool m_checkUpdatesAtStartup;
 	bool m_minimisedAtStartup;

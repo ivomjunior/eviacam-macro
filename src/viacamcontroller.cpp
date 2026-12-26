@@ -68,6 +68,8 @@ CViacamController::CViacamController(void)
 , m_onScreenKeyboardCommand()
 , m_frameRate(0)
 , m_motionCalibrationEnabled(false)
+, m_motionTrainEnabled(false)
+, m_finalized(false)
 , m_runWizardAtStartup(false)
 , m_checkUpdatesAtStartup(true)
 , m_minimisedAtStartup(false)
@@ -366,17 +368,46 @@ bool CViacamController::Initialize ()
 
 void CViacamController::Finalize ()
 {
+	if (m_finalized) return;
+	m_finalized = true;
+
 	SetEnabled (false, true);
+	SetMotionTrainMode(false);
+
+	if (m_pConfiguration) {
+		WConfiguration* cfg = m_pConfiguration;
+		m_pConfiguration = NULL;
+		cfg->Disconnect(
+			wxEVT_DESTROY,
+			wxWindowDestroyEventHandler(CViacamController::WConfigurationListener::OnDestroy),
+			NULL,
+			&m_wConfigurationListener);
+		cfg->Destroy();
+	}
+
+	if (m_pCameraDialog) {
+		WCameraDialog* camDlg = m_pCameraDialog;
+		m_pCameraDialog = NULL;
+		camDlg->Disconnect(
+			wxEVT_DESTROY,
+			wxWindowDestroyEventHandler(CViacamController::WCameraDialogListener::OnDestroy),
+			NULL,
+			&m_wCameraDialogListener);
+		camDlg->Destroy();
+	}
 
 	if (m_pCaptureThread) {
 		// Save config
-		m_configManager->WriteAll();
+		if (m_configManager) m_configManager->WriteAll();
 
 		m_pCaptureThread->Finish();
 		m_pCaptureThread->Wait();
 		delete m_pCaptureThread;
 		m_pCaptureThread= NULL;
 	}
+
+	m_visionPipeline.Stop();
+
 	if (m_pCamera) {
 		delete m_pCamera;
 		m_pCamera= NULL;
@@ -401,10 +432,27 @@ void CViacamController::Finalize ()
 	if (m_pMainWindow) {
  		WViacam* mainWin= m_pMainWindow;
 		m_pMainWindow= NULL;
-		mainWin->GetCamWindow()->UnregisterControl (m_visionPipeline.GetTrackAreaControl());
+		if (mainWin->GetCamWindow())
+			mainWin->GetCamWindow()->UnregisterControl (m_visionPipeline.GetTrackAreaControl());
 		mainWin->Close (true);
 		// Main window is self-destroyed
 	}
+}
+
+void CViacamController::SetMotionTrainMode(bool enabled)
+{
+	m_motionTrainMutex.Enter();
+	m_motionTrainEnabled = enabled;
+	m_motionTrainSamples.clear();
+	m_motionTrainMutex.Leave();
+}
+
+void CViacamController::PopMotionTrainSamples(std::vector< std::pair<float, float> >& outSamples)
+{
+	outSamples.clear();
+	m_motionTrainMutex.Enter();
+	outSamples.swap(m_motionTrainSamples);
+	m_motionTrainMutex.Leave();
 }
 
 
@@ -525,7 +573,12 @@ void CViacamController::ProcessImage (cv::Mat& image)
 	// Proces frame
 	allowedByFaceLocalizationSystem = m_visionPipeline.ProcessImage (image, vx, vy);
 
-	if ((m_enabled && allowedByFaceLocalizationSystem) || m_motionCalibrationEnabled) {
+	if (m_motionTrainEnabled) {
+		m_motionTrainMutex.Enter();
+		m_motionTrainSamples.push_back(std::make_pair(-vx, vy));
+		m_motionTrainMutex.Leave();
+	}
+	else if ((m_enabled && allowedByFaceLocalizationSystem) || m_motionCalibrationEnabled) {
 		// Send mouse motion
 		BEGIN_GUI_CALL_MUTEX()
 		if (m_motionCalibrationEnabled)

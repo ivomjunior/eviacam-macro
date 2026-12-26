@@ -103,6 +103,13 @@ public:
 	void SetSendActionWait(unsigned int ms) { m_sendActionWait= ms; }
 	unsigned int GetSendActionWait() const { return m_sendActionWait; }
 
+	// Trained personalized motion calibration (asymmetric gains + axis decoupling)
+	void SetTrainedMotionEnabled(bool enabled) { m_trainedMotionEnabled = enabled; }
+	bool GetTrainedMotionEnabled() const { return m_trainedMotionEnabled; }
+	void SetTrainedMotionParams(float gainLeft, float gainRight, float gainUp, float gainDown, float crossXY, float crossYX);
+	void GetTrainedMotionParams(float& gainLeft, float& gainRight, float& gainUp, float& gainDown, float& crossXY, float& crossYX) const;
+	void ResetTrainedMotion();
+
 protected:
 
 	void Virt2Fis (float virtX, float virtY, float &fisX, float &fisY);
@@ -128,6 +135,10 @@ private:
 	float m_ddxFilt, m_ddyFilt;
 	float m_subpixX, m_subpixY;
 	unsigned long m_lastMoveMs;
+	// Personalized trained motion calibration
+	bool m_trainedMotionEnabled;
+	float m_gainLeft, m_gainRight, m_gainUp, m_gainDown;
+	float m_crossXY, m_crossYX;
 	// Motion low pass filter (relative motion)
 	float m_actualMotionWeight;
 	bool m_enabledRestrictedWorkingArea;

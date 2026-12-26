@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -483,6 +483,8 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClCompile Include="macromanager.cpp" />
     <ClCompile Include="faceidentity.cpp" />
     <ClCompile Include="wfaceenrolldialog.cpp" />
+    <ClCompile Include="expressionmanager.cpp" />
+    <ClCompile Include="wmotiontraindialog.cpp" />
     <ClCompile Include="paths.cpp" />
     <ClCompile Include="pointeraction.cpp" />
     <ClCompile Include="viacamcontroller.cpp" />
@@ -520,6 +522,8 @@ if not exist $(TargetDir)haarcascade_frontalface_default.xml copy "$(CVPATH)\sou
     <ClInclude Include="macromanager.h" />
     <ClInclude Include="faceidentity.h" />
     <ClInclude Include="wfaceenrolldialog.h" />
+    <ClInclude Include="expressionmanager.h" />
+    <ClInclude Include="wmotiontraindialog.h" />
     <ClInclude Include="langnames-utf8.h" />
     <ClInclude Include="mousecommand.h" />
     <ClInclude Include="paths.h" />

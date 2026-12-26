@@ -69,6 +69,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Failed to download SFace ONNX model' }
           if ((Get-Item $sfaceDst).Length -lt 30000000) { throw 'SFace ONNX model file is too small' }
 
+          $ferUrl = 'https://github.com/opencv/opencv_zoo/raw/main/models/facial_expression_recognition/facial_expression_recognition_mobilefacenet_2022july.onnx'
+          $ferDst = 'C:\deps\models\facial_expression_recognition_mobilefacenet_2022july.onnx'
+          Write-Host 'Downloading FER MobileFaceNet 2022july ONNX model...'
+          curl.exe -fL --retry 3 -o $ferDst $ferUrl
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download FER ONNX model' }
+          if ((Get-Item $ferDst).Length -lt 4000000) { throw 'FER ONNX model file is too small' }
+
           Write-Host 'wxWidgets lib dirs:'
           Get-ChildItem -Path 'C:\deps\wxwidgets\lib' -Directory | Select-Object -ExpandProperty FullName
           Write-Host 'OpenCV build dirs:'

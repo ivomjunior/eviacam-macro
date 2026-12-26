@@ -156,6 +156,17 @@ public:
 	}
 	unsigned int GetSendActionWait() const { return m_pMouseControl->GetSendActionWait(); }
 
+	// Trained personalized motion profile
+	void SetTrainedMotionEnabled(bool enabled) { m_pMouseControl->SetTrainedMotionEnabled(enabled); }
+	bool GetTrainedMotionEnabled() const { return m_pMouseControl->GetTrainedMotionEnabled(); }
+	void SetTrainedMotionParams(float gl, float gr, float gu, float gd, float cxy, float cyx) {
+		m_pMouseControl->SetTrainedMotionParams(gl, gr, gu, gd, cxy, cyx);
+	}
+	void GetTrainedMotionParams(float& gl, float& gr, float& gu, float& gd, float& cxy, float& cyx) const {
+		m_pMouseControl->GetTrainedMotionParams(gl, gr, gu, gd, cxy, cyx);
+	}
+	void ResetTrainedMotion() { m_pMouseControl->ResetTrainedMotion(); }
+
 	void ResetCounters();
 
 	//

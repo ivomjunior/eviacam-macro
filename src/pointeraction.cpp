@@ -73,6 +73,7 @@ void CPointerAction::InitDefaults()
 	SetEasyStopValue (1); 
 	SetWrapPointer(false);
 	SetSendActionWait(0);
+	ResetTrainedMotion();
 	
 	// Workspace limits
 	SetRestrictedWorkingArea (false);
@@ -101,6 +102,16 @@ void CPointerAction::WriteProfileData(wxConfigBase* pConfObj)
 	pConfObj->Write(_T("beepOnClick"), (bool) GetBeepOnClick());
 	pConfObj->Write(_T("sendActionWait"), (int) GetSendActionWait());
 
+	float gl = 1.0f, gr = 1.0f, gu = 1.0f, gd = 1.0f, cxy = 0.0f, cyx = 0.0f;
+	GetTrainedMotionParams(gl, gr, gu, gd, cxy, cyx);
+	pConfObj->Write(_T("trainedMotionEnabled"), (bool)GetTrainedMotionEnabled());
+	pConfObj->Write(_T("gainLeft"), (double)gl);
+	pConfObj->Write(_T("gainRight"), (double)gr);
+	pConfObj->Write(_T("gainUp"), (double)gu);
+	pConfObj->Write(_T("gainDown"), (double)gd);
+	pConfObj->Write(_T("crossXY"), (double)cxy);
+	pConfObj->Write(_T("crossYX"), (double)cyx);
+
 	m_pDwellClick->WriteProfileData(pConfObj);
 	m_pGestureClick->WriteProfileData(pConfObj);
 
@@ -128,6 +139,17 @@ void CPointerAction::ReadProfileData(wxConfigBase* pConfObj)
 	if (pConfObj->Read(_T("clickMode"), &val)) SetClickMode((CPointerAction::EClickMode) val);
 	pConfObj->Read(_T("beepOnClick"), &m_beepOnClick);	
 	if (pConfObj->Read(_T("sendActionWait"), &val)) SetSendActionWait(val);
+
+	bool trainedEnabled = false;
+	double gl = 1.0, gr = 1.0, gu = 1.0, gd = 1.0, cxy = 0.0, cyx = 0.0;
+	if (pConfObj->Read(_T("trainedMotionEnabled"), &trainedEnabled)) SetTrainedMotionEnabled(trainedEnabled);
+	pConfObj->Read(_T("gainLeft"), &gl, 1.0);
+	pConfObj->Read(_T("gainRight"), &gr, 1.0);
+	pConfObj->Read(_T("gainUp"), &gu, 1.0);
+	pConfObj->Read(_T("gainDown"), &gd, 1.0);
+	pConfObj->Read(_T("crossXY"), &cxy, 0.0);
+	pConfObj->Read(_T("crossYX"), &cyx, 0.0);
+	SetTrainedMotionParams((float)gl, (float)gr, (float)gu, (float)gd, (float)cxy, (float)cyx);
 
 	m_pDwellClick->ReadProfileData(pConfObj);
 	m_pGestureClick->ReadProfileData(pConfObj);

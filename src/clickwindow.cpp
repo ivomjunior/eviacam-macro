@@ -148,10 +148,10 @@ CClickWindowController::EButton CClickWindow::ButtonId2EButton (int id)
 
 void CClickWindow::OnCloseWindow( wxCloseEvent& event )
 {
-	bool cVeto= event.CanVeto();
-	
-	if (cVeto) event.Skip (false);
-	else Destroy();
+	if (event.CanVeto() && !wxGetApp().IsSessionEnding())
+		event.Skip (false);
+	else
+		Destroy();
 }
 
 void CClickWindow::OnLeftUp( wxMouseEvent& event )

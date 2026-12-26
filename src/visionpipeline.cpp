@@ -108,6 +108,12 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 	wxString profilePath = GetFaceProfilePath();
 	m_faceIdentity.LoadProfile(std::string(profilePath.mb_str(wxConvUTF8)));
 
+	// Load facial expression recognition ONNX model (runs only when user enables it)
+	wxString ferPath = dataDir + _T("/models/facial_expression_recognition_mobilefacenet_2022july.onnx");
+	if (!wxFileName::FileExists(ferPath))
+		ferPath = dataDir + _T("/facial_expression_recognition_mobilefacenet_2022july.onnx");
+	m_expressionManager.LoadModel(std::string(ferPath.mb_str(wxConvUTF8)));
+
 	//
 	// Load face haarcascade (fallback if YuNet ONNX model is unavailable)
 	//
@@ -152,8 +158,15 @@ CVisionPipeline::CVisionPipeline (wxThreadKind kind)
 }
 
 CVisionPipeline::~CVisionPipeline () {
-	if (!m_faceCascade.empty() || m_faceIdentity.HasDetector()) {
-		m_isRunning= false;
+	Stop();
+}
+
+void CVisionPipeline::Stop()
+{
+	m_expressionManager.SetStopping(true);
+	m_expressionManager.ReleaseAll();
+	if (m_isRunning) {
+		m_isRunning = false;
 		m_condition.Signal();
 		Wait();
 	}
@@ -268,6 +281,9 @@ wxThread::ExitCode CVisionPipeline::Entry( )
 		m_imageCopyMutex.Leave();
 
 		unsigned long period = enrollActive ? 250UL : (unsigned long)m_threadPeriod;
+		if (!enrollActive && m_expressionManager.GetEnabled() && period > 180UL) {
+			period = 180UL;
+		}
 		unsigned long now = CTimeUtil::GetMiliCount();
 		if (now - ts1 >= period) {
 			ts1 = CTimeUtil::GetMiliCount();
@@ -553,6 +569,10 @@ void CVisionPipeline::ComputeFaceTrackArea (const cv::Mat& colorImage)
 
 			m_waitTime.Reset();
 			m_trackAreaTimeout.Reset();
+
+			if (m_expressionManager.GetEnabled()) {
+				m_expressionManager.ProcessFace(colorImage, chosen);
+			}
 		}
 		return;
 	}
@@ -1100,6 +1120,7 @@ void CVisionPipeline::InitDefaults()
 	SetThreadPeriod(CPU_NORMAL);
 	m_trackArea.SetSize (DEFAULT_TRACK_AREA_WIDTH_PERCENT, DEFAULT_TRACK_AREA_HEIGHT_PERCENT);
 	m_trackArea.SetCenter (DEFAULT_TRACK_AREA_X_CENTER_PERCENT, DEFAULT_TRACK_AREA_Y_CENTER_PERCENT);
+	m_expressionManager.InitDefaults();
 	
 }
 
@@ -1127,6 +1148,7 @@ void CVisionPipeline::WriteProfileData(wxConfigBase* pConfObj)
 	}
 
 	pConfObj->SetPath (_T(".."));
+	m_expressionManager.WriteProfileData(pConfObj);
 }
 
 void CVisionPipeline::ReadProfileData(wxConfigBase* pConfObj)
@@ -1162,4 +1184,5 @@ void CVisionPipeline::ReadProfileData(wxConfigBase* pConfObj)
 	}
 
 	pConfObj->SetPath (_T(".."));
+	m_expressionManager.ReadProfileData(pConfObj);
 }

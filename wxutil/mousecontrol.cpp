@@ -120,6 +120,7 @@ CMouseControl::CMouseControl (void* pDisplay)
 	m_ddxFilt= 0.0f; m_ddyFilt= 0.0f;
 	m_subpixX= 0.0f; m_subpixY= 0.0f;
 	m_lastMoveMs= 0;
+	ResetTrainedMotion();
 
 	for (int i= 0; i< ACCEL_ARRAY_SIZE; i++) m_accelArray[i]= (float) 1;
 
@@ -139,7 +140,7 @@ void CMouseControl::GetScreenSize()
 	DEVMODE devMode;
 	// Get screen size. TODO: test with multiple displays
 	BOOL retval= EnumDisplaySettings(NULL, ENUM_CURRENT_SETTINGS, &devMode);
-	if (!retval) { exit (-1); }
+	if (!retval) { return; }
 
 	m_ScreenHeight= devMode.dmPelsHeight;
 	m_ScreenWidth= devMode.dmPelsWidth;
@@ -312,6 +313,14 @@ float CMouseControl::MovePointerRel (float dx, float dy, int* dxRes, int* dyRes)
 	}
 	m_lastMoveMs = nowMs;
 
+	// Personalized trained motion decoupling & directional gains
+	if (m_trainedMotionEnabled) {
+		float decX = dx + m_crossXY * dy;
+		float decY = dy + m_crossYX * dx;
+		dx = (decX < 0.0f) ? (decX * m_gainLeft) : (decX * m_gainRight);
+		dy = (decY < 0.0f) ? (decY * m_gainUp) : (decY * m_gainDown);
+	}
+
 	// Apply factors
 	dx*= m_fDx;
 	dy*= m_fDy;
@@ -434,6 +443,38 @@ float CMouseControl::MovePointerRel (float dx, float dy, int* dxRes, int* dyRes)
 	if (dyRes) *dyRes= idy;
 
 	return (float) sqrt((double)(idx * idx + idy * idy));
+}
+
+void CMouseControl::SetTrainedMotionParams(float gainLeft, float gainRight, float gainUp, float gainDown, float crossXY, float crossYX)
+{
+	auto clampf = [](float v, float lo, float hi) -> float {
+		if (v < lo) return lo;
+		if (v > hi) return hi;
+		return v;
+	};
+	m_gainLeft  = clampf(gainLeft,  0.4f, 2.5f);
+	m_gainRight = clampf(gainRight, 0.4f, 2.5f);
+	m_gainUp    = clampf(gainUp,    0.4f, 2.5f);
+	m_gainDown  = clampf(gainDown,  0.4f, 2.5f);
+	m_crossXY   = clampf(crossXY,  -0.35f, 0.35f);
+	m_crossYX   = clampf(crossYX,  -0.35f, 0.35f);
+}
+
+void CMouseControl::GetTrainedMotionParams(float& gainLeft, float& gainRight, float& gainUp, float& gainDown, float& crossXY, float& crossYX) const
+{
+	gainLeft  = m_gainLeft;
+	gainRight = m_gainRight;
+	gainUp    = m_gainUp;
+	gainDown  = m_gainDown;
+	crossXY   = m_crossXY;
+	crossYX   = m_crossYX;
+}
+
+void CMouseControl::ResetTrainedMotion()
+{
+	m_trainedMotionEnabled = false;
+	m_gainLeft = m_gainRight = m_gainUp = m_gainDown = 1.0f;
+	m_crossXY = m_crossYX = 0.0f;
 }
 
 void CMouseControl::DoMovePointerAbs (long x, long y)

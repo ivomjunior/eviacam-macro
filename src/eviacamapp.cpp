@@ -100,7 +100,8 @@ BEGIN_EVENT_TABLE( EViacamApp, wxApp )
 ////@begin EViacamApp event table entries
 ////@end EViacamApp event table entries
 
-	EVT_QUERY_END_SESSION(EViacamApp::OnEndSession)
+	EVT_QUERY_END_SESSION(EViacamApp::OnQueryEndSession)
+	EVT_END_SESSION(EViacamApp::OnEndSession)
 END_EVENT_TABLE()
 
 /*!
@@ -119,6 +120,7 @@ EViacamApp::EViacamApp()
 void EViacamApp::Init()
 {
 	m_pController= NULL;
+	m_sessionEnding= false;
 
 ////@begin EViacamApp member initialisation
 ////@end EViacamApp member initialisation
@@ -130,10 +132,9 @@ void EViacamApp::Init()
 
 bool EViacamApp::OnInit()
 {     
-	// These functions are useful to pin down memory leaks on WIN32
-	//_CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
-	//_CrtSetBreakAlloc(489103);
-
+#ifdef NDEBUG
+	wxDisableAsserts();
+#endif
 	// Call default behaviour
 	if (!wxApp::OnInit()) return false;
 
@@ -238,9 +239,11 @@ bool EViacamApp::OnCmdLineParsed(wxCmdLineParser& parser)
 
 int EViacamApp::OnExit()
 {    
-	m_pController->Finalize();
-	delete m_pController;
-	m_pController= NULL;
+	if (m_pController) {
+		m_pController->Finalize();
+		delete m_pController;
+		m_pController= NULL;
+	}
 
 	wxSocketBase::Shutdown();
 
@@ -249,12 +252,21 @@ int EViacamApp::OnExit()
 ////@end EViacamApp cleanup
 }
 
-// 
-// This handler terminates eViacam gracefully when the OS session is closed
 //
+// These handlers terminate eViacam gracefully when Windows/OS ends the session
+//
+void EViacamApp::OnQueryEndSession( wxCloseEvent& event )
+{
+	m_sessionEnding = true;
+	event.Skip(true);
+}
+
 void EViacamApp::OnEndSession( wxCloseEvent& event )
-{		
-	if (m_pController) m_pController->Finalize();
-	event.Skip(false);
+{
+	m_sessionEnding = true;
+	if (m_pController) {
+		m_pController->Finalize();
+	}
+	event.Skip(true);
 }
 

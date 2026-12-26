@@ -23,6 +23,7 @@
 #include "visiblenormroi.h"
 #include "waittime.h"
 #include "faceidentity.h"
+#include "expressionmanager.h"
 #include "opencv2/objdetect/objdetect.hpp"
 
 #include <wx/thread.h>
@@ -77,6 +78,9 @@ public:
 	void CancelFaceEnrollment ();
 	void GetFaceEnrollmentProgress (bool& active, int& captured, int& target, bool& completed, bool& faceVisible) const;
 
+	CExpressionManager& GetExpressionManager () { return m_expressionManager; }
+	void Stop ();
+
 	CVisibleNormROI* GetTrackAreaControl () { return &m_trackArea; }
 
 	// Configuration methods
@@ -100,6 +104,7 @@ private:
 
 	cv::CascadeClassifier m_faceCascade;
 	CFaceIdentity m_faceIdentity;
+	CExpressionManager m_expressionManager;
 	int m_threadPeriod;
 
 	mutable wxCriticalSection m_imageCopyMutex;

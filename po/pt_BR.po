@@ -1391,3 +1391,147 @@ msgstr "Incline a cabeça levemente para BAIXO"
 #, c-format
 msgid "Capturing sample %d of %d..."
 msgstr "Capturando amostra %d de %d..."
+
+#: ../src/wconfiguration.cpp:420
+msgid "Personalized motion training"
+msgstr "Treinamento personalizado de movimento"
+
+#: ../src/wconfiguration.cpp:425
+msgid "Use trained motion profile"
+msgstr "Usar perfil de movimento treinado"
+
+#: ../src/wconfiguration.cpp:428
+msgid "Train my movements..."
+msgstr "Treinar meus movimentos..."
+
+#: ../src/wconfiguration.cpp:431
+msgid "Reset"
+msgstr "Redefinir"
+
+#: ../src/wconfiguration.cpp:740
+msgid "Facial expressions"
+msgstr "Expressões faciais"
+
+#: ../src/wconfiguration.cpp:744
+msgid "Enable facial expression recognition (uses extra CPU when enabled)"
+msgstr "Ativar reconhecimento de expressões faciais (usa mais CPU quando ligado)"
+
+#: ../src/wconfiguration.cpp:755
+msgid "Add expression"
+msgstr "Adicionar expressão"
+
+#: ../src/wconfiguration.cpp:758
+msgid "Expressions"
+msgstr "Expressões"
+
+#: ../src/wconfiguration.cpp:2545
+#, c-format
+msgid "Active gains — Left: %.2fx  Right: %.2fx  Up: %.2fx  Down: %.2fx"
+msgstr "Ganhos ativos — Esq.: %.2fx  Dir.: %.2fx  Cima: %.2fx  Baixo: %.2fx"
+
+#: ../src/wconfiguration.cpp:2548
+msgid "Using default uniform motion sensitivity."
+msgstr "Usando sensibilidade uniforme padrão."
+
+#: ../src/wconfiguration.cpp:2585
+msgid "Status: Disabled (no extra CPU usage)."
+msgstr "Status: Desativado (sem uso extra de CPU)."
+
+#: ../src/wconfiguration.cpp:2593
+msgid "Status: Waiting for face detection..."
+msgstr "Status: Aguardando detecção do rosto..."
+
+#: ../src/wconfiguration.cpp:2596
+#, c-format
+msgid "Status: Head tilt %.1f deg (FER model not loaded)"
+msgstr "Status: Inclinação %.1f° (modelo de expressão não carregado)"
+
+#: ../src/wconfiguration.cpp:2599
+#, c-format
+msgid "Status: %s (%d%%) | Head tilt: %.1f deg"
+msgstr "Status: %s (%d%%) | Inclinação: %.1f°"
+
+#: ../src/wconfiguration.cpp:2678
+msgid "Hold while active"
+msgstr "Segurar enquanto mantiver"
+
+#: ../src/wconfiguration.cpp:2679
+msgid "Toggle (ON/OFF)"
+msgstr "Alternar (LIGA/DESLIGA)"
+
+#: ../src/wconfiguration.cpp:2684
+msgid "Confidence (%):"
+msgstr "Confiança (%):"
+
+#: ../src/wconfiguration.cpp:2691
+msgid "Hold (ms):"
+msgstr "Manter (ms):"
+
+#: ../src/expressionmanager.cpp:415
+msgid "Surprised / Open mouth"
+msgstr "Surpreso / Boca aberta"
+
+#: ../src/expressionmanager.cpp:416
+msgid "Smile"
+msgstr "Sorriso"
+
+#: ../src/expressionmanager.cpp:417
+msgid "Frown / Angry"
+msgstr "Franzir a testa / Bravo"
+
+#: ../src/expressionmanager.cpp:418
+msgid "Sad"
+msgstr "Triste"
+
+#: ../src/expressionmanager.cpp:419
+msgid "Wide eyes"
+msgstr "Olhos arregalados"
+
+#: ../src/expressionmanager.cpp:420
+msgid "Grimace"
+msgstr "Careta"
+
+#: ../src/expressionmanager.cpp:421
+msgid "Head tilt left"
+msgstr "Inclinar cabeça (Esq.)"
+
+#: ../src/expressionmanager.cpp:422
+msgid "Head tilt right"
+msgstr "Inclinar cabeça (Dir.)"
+
+#: ../src/wmotiontraindialog.cpp:36
+msgid "Train My Movements"
+msgstr "Treinar Meus Movimentos"
+
+#: ../src/wmotiontraindialog.cpp:54
+msgid ""
+"Follow the 5 short steps below (~15 seconds total).\n"
+"Move your head only within your comfortable range."
+msgstr ""
+"Siga os 5 passos curtos abaixo (~15 segundos no total).\n"
+"Mova a cabeça apenas dentro do seu alcance confortável."
+
+#: ../src/wmotiontraindialog.cpp:105
+msgid "Step 1/5: Keep your head still at CENTER"
+msgstr "Passo 1/5: Mantenha a cabeça parada no CENTRO"
+
+#: ../src/wmotiontraindialog.cpp:108
+msgid "Step 2/5: Move comfortably LEFT and back"
+msgstr "Passo 2/5: Mova confortavelmente para a ESQUERDA e volte"
+
+#: ../src/wmotiontraindialog.cpp:111
+msgid "Step 3/5: Move comfortably RIGHT and back"
+msgstr "Passo 3/5: Mova confortavelmente para a DIREITA e volte"
+
+#: ../src/wmotiontraindialog.cpp:114
+msgid "Step 4/5: Tilt comfortably UP and back"
+msgstr "Passo 4/5: Incline confortavelmente para CIMA e volte"
+
+#: ../src/wmotiontraindialog.cpp:118
+msgid "Step 5/5: Tilt comfortably DOWN and back"
+msgstr "Passo 5/5: Incline confortavelmente para BAIXO e volte"
+
+#: ../src/wmotiontraindialog.cpp:166
+#, c-format
+msgid "Hold/perform motion... %d s remaining"
+msgstr "Execute o movimento... %d s restantes"

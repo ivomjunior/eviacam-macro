@@ -74,6 +74,8 @@ public:
 		return *m_pController;
 	}
 
+	bool IsSessionEnding() const { return m_sessionEnding; }
+
 private:
 	void Init();
 
@@ -87,6 +89,7 @@ private:
 
     virtual bool OnCmdLineParsed(wxCmdLineParser& parser);
 
+	void OnQueryEndSession( wxCloseEvent& event );
 	void OnEndSession( wxCloseEvent& event );
 
 ////@begin EViacamApp event handler declarations
@@ -101,6 +104,7 @@ private:
 ////@end EViacamApp member variables
 	//volatile
 	CViacamController* m_pController;
+	bool m_sessionEnding;
 #if !defined(NDEBUG)
 	wxLogNull m_disableErrorMessages;
 #endif
